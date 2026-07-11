@@ -1,0 +1,80 @@
+{
+  "address": {
+    "resourceId": "mailbox-fixture",
+    "address": "fixture.user@recipient.invalid"
+  },
+  "site": {
+    "siteId": "alpha-fixture",
+    "name": "Alpha Fixture",
+    "baseURL": "https://alpha.invalid",
+    "senderDomains": ["notify.invalid"],
+    "subjectTerms": ["alpha fixture"],
+    "requestedAfter": "2026-07-11T23:00:00Z"
+  },
+  "apiMapping": {
+    "method": "POST",
+    "url": "https://mail-api.invalid/messages",
+    "headers": {"Accept": "application/json"},
+    "requestBody": {"address": "{address}"},
+    "itemsPath": "data.messages",
+    "nextCursorPath": "data.next_cursor",
+    "cursorRequestField": "cursor",
+    "fields": {
+      "messageId": "id",
+      "sender": "from",
+      "subject": "subject",
+      "textBody": "text",
+      "htmlBody": "html",
+      "receivedAt": "received_at"
+    }
+  },
+  "before": [
+    {
+      "id": "message-old",
+      "from": "Alpha Fixture <robot@notify.invalid>",
+      "subject": "Alpha Fixture verification",
+      "text": "Your verification code is: O1L2D3 FIXTURE",
+      "html": "",
+      "received_at": "2026-07-11T22:55:00Z",
+      "emlFile": "alpha-old.eml"
+    }
+  ],
+  "after": [
+    {
+      "id": "message-old",
+      "from": "Alpha Fixture <robot@notify.invalid>",
+      "subject": "Alpha Fixture verification",
+      "text": "Your verification code is: O1L2D3 FIXTURE",
+      "html": "",
+      "received_at": "2026-07-11T22:55:00Z",
+      "emlFile": "alpha-old.eml"
+    },
+    {
+      "id": "message-wrong-site",
+      "from": "Beta Fixture <robot@notify.invalid>",
+      "subject": "Beta Fixture verification",
+      "text": "Your verification code is: W1R2G3 FIXTURE",
+      "html": "",
+      "received_at": "2026-07-11T23:00:20Z",
+      "emlFile": "beta-new.eml"
+    },
+    {
+      "id": "message-stale",
+      "from": "Alpha Fixture <robot@notify.invalid>",
+      "subject": "Alpha Fixture verification",
+      "text": "Your verification code is: S1T2L3 FIXTURE",
+      "html": "",
+      "received_at": "2026-07-11T22:00:00Z",
+      "emlFile": "alpha-stale.eml"
+    },
+    {
+      "id": "message-new",
+      "from": "Alpha Fixture <robot@notify.invalid>",
+      "subject": "Alpha Fixture verification",
+      "text": "Your verification code is: F1X2T3 FIXTURE",
+      "html": "<p>Alpha Fixture code</p>",
+      "received_at": "2026-07-11T23:00:10Z",
+      "emlFile": "alpha-new.eml"
+    }
+  ]
+}

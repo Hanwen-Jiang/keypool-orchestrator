@@ -27,6 +27,8 @@
 - Remote option snapshots carry IDs, names, a revision SHA-256, and fetch time. Wizard diffs show live option identity while replacing secret references with scheme plus a stable domain-separated fingerprint.
 - A stale remote option repairs only its checkpoint node. Confirmation can apply a run-only snapshot override or create a new immutable profile revision without changing historical content.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
+- API, IMAP, and POP message sources share one immutable mailbox contract and one correlation/claim implementation. Go supplies the mailbox lease and prior durable claims; the Python worker returns a claim resource update and never owns a global mailbox pool.
+- `mail.otp.poll` is fixture-only in the advertised v1 capability. Retrieved OTP values use an owner-only attempt artifact and sanitized reference; address and auth material remain transient request inputs.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
 - No license is selected without user confirmation.
@@ -66,6 +68,8 @@
 - [x] Fresh Task 10 verification: `go test ./internal/config ./internal/wizard ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Deleted-group repair emits `stale_remote_config` at `sinks.panel_a.destination_group`, refreshes choices, asks only that node, rejects answers outside the snapshot, and proves both run-only and new-revision outcomes.
 - [x] Phase 3 Task 11 Node-worker gate: seven audited GitHub source files are hash-pinned and characterized without source runtime state; fixture-only session production, verification, refresh, and OAuth consumption are separate advertised tasks; OAuth consumption requires a matching session lease; browser state and key material remain owner-only attempt artifacts referenced from sanitized results; duplicate identities create no resource or artifact; and login-required, suspended, quarantine, partial-key, and cancellation paths are covered.
 - [x] Fresh Task 11 verification: source characterization passes 7 tests against the recorded read-only snapshot; the Node worker passes 13 offline tests; `go run ./cmd/contracttest --worker "node workers/github-node/src/worker.js"` reports all six protocol cases passing; `go test ./... -race -count=1`, `make fmt-check lint test`, `go run ./cmd/secretscan --path .`, and `git diff --check` pass. The OAuth fixture embeds a schema-valid v1 `SiteManifest`, and the scanner reports `PASS secret-scan findings=0`.
+- [x] Phase 4 Task 12 mail gate: four read-only Python mail modules are hash-pinned and characterized with injected transports and aliases; declarative mail API mapping covers request templates, response fields, cursor pagination, snapshots, polling, resend, cancellation, and stable message IDs; stdlib IMAP UID and POP3 UIDL transports use only attempt inputs; and all three providers share sender/site/time/code correlation plus claim-once behavior.
+- [x] Fresh Task 12 verification: compatibility source characterization passes 4 tests; the Python worker passes 18 offline tests; API, IMAP, and POP pass the same parameterized mailbox contract; ruff and strict mypy pass for 11 source files; `go run ./cmd/contracttest --worker "./.venv/bin/python -m keypool_compat.worker" --env PYTHONPATH=workers/compatibility-python/src` reports all six protocol cases passing; and `go test ./... -race -count=1`, `make fmt-check lint test`, `go run ./cmd/secretscan --path .`, and `git diff --check` pass. The target `.venv` successfully installs declared `dev,compatibility` extras without modifying the source interpreter.
 
 ## Phase Gates
 
@@ -105,8 +109,8 @@
 
 ### Phase 4: Python compatibility worker
 
-- [ ] API, IMAP, and POP providers pass the same mailbox contract suite.
-- [ ] OTP wrong-site, old-mail, reused-ID, concurrent-claim, resend, and timeout tests pass.
+- [x] API, IMAP, and POP providers pass the same mailbox contract suite.
+- [x] OTP wrong-site, old-mail, reused-ID, concurrent-claim, resend, and timeout tests pass.
 - [ ] Solver manifests advertise only fixture-verified capabilities.
 - [ ] Each supported panel family has sanitized registration/key fixtures.
 - [ ] Unknown behavior returns `unsupported_capability` or `manual_required`.
@@ -142,4 +146,4 @@
 
 ## Exact Next Task
 
-Execute Phase 4 Task 12: characterize the read-only Python mail behavior, then extract shared mail contracts and OTP correlation before adding fixture-backed API, IMAP, and POP providers behind Worker Protocol v1.
+Execute Phase 4 Task 13: add fixture-gated challenge capability negotiation, untrusted site discovery, and shared panel-family adapters, returning typed unsupported/manual outcomes for unverified behavior.

@@ -16,6 +16,7 @@ def manifest() -> dict[str, Any]:
         "protocolVersions": [PROTOCOL],
         "capabilities": [
             {"name": "hello.echo", "version": "v1", "modes": ["fixture"]},
+            {"name": "mail.otp.poll", "version": "v1", "modes": ["fixture"]},
         ],
         "taskSchemas": {
             "hello.echo": {
@@ -27,10 +28,21 @@ def manifest() -> dict[str, Any]:
                     "https://schemas.keypool-orchestrator.invalid/"
                     "tasks/hello-echo-result.json"
                 ),
-            }
+            },
+            "mail.otp.poll": {
+                "request": (
+                    "https://schemas.keypool-orchestrator.invalid/"
+                    "tasks/mail-otp-poll-request.json"
+                ),
+                "result": (
+                    "https://schemas.keypool-orchestrator.invalid/"
+                    "tasks/mail-otp-poll-result.json"
+                ),
+            },
         },
+        "artifactTypes": ["mail-otp-secret"],
         "health": {
-            "summary": "fixture worker ready",
-            "dependencies": [],
+            "summary": "fixture-backed compatibility worker ready",
+            "dependencies": ["python>=3.12"],
         },
     }

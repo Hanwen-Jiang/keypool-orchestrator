@@ -7,8 +7,12 @@ import threading
 import time
 from typing import Any, TextIO
 
+from .mail.task import execute_mail_otp
 from .manifest import PROTOCOL, manifest
 from .protocol import LineCodec, Redactor
+
+
+TASK_HANDLERS = {"mail.otp.poll": execute_mail_otp}
 
 
 @dataclass
@@ -86,7 +90,7 @@ class WorkerServer:
             self._rpc_error(message["id"], -32005, "invalid job request")
             return
         assert isinstance(request, dict)
-        if request["taskType"] != "hello.echo":
+        if request["taskType"] != "hello.echo" and request["taskType"] not in TASK_HANDLERS:
             self._rpc_error(message["id"], -32004, "unsupported task type")
             return
         attempt_id = request["attemptId"]
@@ -104,10 +108,10 @@ class WorkerServer:
 
         self._reply(message["id"], {"accepted": True})
         thread = threading.Thread(
-            target=self._execute_hello_safely,
+            target=self._execute_task_safely,
             args=(request, attempt),
             daemon=True,
-            name=f"hello-{attempt_id}",
+            name=f"task-{attempt_id}",
         )
         attempt.thread = thread
         thread.start()
@@ -124,12 +128,49 @@ class WorkerServer:
         if attempt is not None:
             attempt.cancel.set()
 
-    def _execute_hello_safely(self, request: dict[str, Any], attempt: Attempt) -> None:
+    def _execute_task_safely(self, request: dict[str, Any], attempt: Attempt) -> None:
         try:
-            self._execute_hello(request, attempt)
+            if request["taskType"] == "hello.echo":
+                self._execute_hello(request, attempt)
+            else:
+                self._execute_handler(request, attempt)
         except Exception:
             self._error.write("compatibility-python attempt output failed\n")
             self._error.flush()
+
+    def _execute_handler(self, request: dict[str, Any], attempt: Attempt) -> None:
+        redactor = Redactor(request["transientSecrets"])
+        self._notify(
+            "event",
+            {
+                "schemaVersion": "v1",
+                "jobId": request["jobId"],
+                "attemptId": request["attemptId"],
+                "sequence": 1,
+                "stage": f"{request['taskType']}.running",
+                "timestamp": utc_now(),
+                "severity": "info",
+                "message": "fixture task started",
+                "artifacts": [],
+            },
+        )
+        try:
+            handler = TASK_HANDLERS[request["taskType"]]
+            result = handler(request, attempt.cancel)
+            if not valid_task_result(result, request):
+                result = failed_task_result(
+                    request, "fatal", "worker task returned an invalid result"
+                )
+        except Exception as exc:
+            result = failed_task_result(
+                request,
+                "fatal",
+                redactor.string(str(exc))[:2048] or "worker task failed",
+            )
+        with self._lock:
+            if self._active.get(request["attemptId"]) is attempt:
+                del self._active[request["attemptId"]]
+        self._notify("result", redactor.document(result))
 
     def _execute_hello(self, request: dict[str, Any], attempt: Attempt) -> None:
         redactor = Redactor(request["transientSecrets"])
@@ -234,6 +275,43 @@ def valid_job_request(request: Any) -> bool:
         and isinstance(request.get("transientSecrets"), dict)
         and isinstance(request.get("leases"), list)
     )
+
+
+def valid_task_result(result: Any, request: dict[str, Any]) -> bool:
+    return bool(
+        isinstance(result, dict)
+        and result.get("schemaVersion") == "v1"
+        and result.get("jobId") == request["jobId"]
+        and result.get("attemptId") == request["attemptId"]
+        and result.get("status") in {"succeeded", "failed", "cancelled", "paused"}
+        and isinstance(result.get("outputs"), list)
+        and isinstance(result.get("resourceUpdates"), list)
+        and isinstance(result.get("diagnostics"), dict)
+        and isinstance(result["diagnostics"].get("artifactRefs"), list)
+        and isinstance(result.get("retry"), dict)
+        and isinstance(result["retry"].get("recommended"), bool)
+    )
+
+
+def failed_task_result(
+    request: dict[str, Any], category: str, summary: str
+) -> dict[str, Any]:
+    return {
+        "schemaVersion": "v1",
+        "jobId": request["jobId"],
+        "attemptId": request["attemptId"],
+        "status": "failed",
+        "outputs": [],
+        "resourceUpdates": [],
+        "diagnostics": {"summary": summary, "artifactRefs": []},
+        "retry": {"recommended": False, "category": category},
+        "error": {
+            "category": category,
+            "message": summary,
+            "retryable": False,
+            "details": {},
+        },
+    }
 
 
 def main() -> int:

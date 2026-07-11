@@ -58,3 +58,12 @@ class Redactor:
         for secret in self._secrets:
             redacted = redacted.replace(secret, REDACTED)
         return redacted
+
+    def document(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.string(value)
+        if isinstance(value, list):
+            return [self.document(item) for item in value]
+        if isinstance(value, dict):
+            return {key: self.document(item) for key, item in value.items()}
+        return value

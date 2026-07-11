@@ -6,6 +6,7 @@ from pathlib import Path
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -122,6 +123,46 @@ def job_request(
     }
 
 
+def mail_task_request(run_directory: str) -> tuple[dict[str, Any], str]:
+    fixture_path = (
+        PACKAGE_ROOT.parents[1] / "testdata" / "fixtures" / "mail" / "otp-messages.json"
+    )
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    address = fixture["address"]["address"]
+    request = {
+        "schemaVersion": "v1",
+        "protocolVersion": PROTOCOL,
+        "jobId": "job-python-mail-otp",
+        "attemptId": "attempt-python-mail-otp",
+        "taskType": "mail.otp.poll",
+        "deadline": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)),
+        "runDirectory": run_directory,
+        "config": {
+            "messageSource": "mail-api",
+            "address": {
+                "resourceId": fixture["address"]["resourceId"],
+                "addressSecret": "fixture.mail.address",
+            },
+            "site": fixture["site"],
+            "snapshotMessageIds": ["message-old"],
+            "apiMapping": fixture["apiMapping"],
+            "fixture": {"messages": fixture["after"]},
+        },
+        "transientSecrets": {"fixture.mail.address": address},
+        "leases": [
+            {
+                "leaseId": "lease-mailbox-fixture",
+                "resourceType": "mailbox",
+                "resourceId": "mailbox-fixture",
+                "expiresAt": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)
+                ),
+            }
+        ],
+    }
+    return request, address
+
+
 class ProtocolTest(unittest.TestCase):
     def setUp(self) -> None:
         self.worker = WorkerProcess()
@@ -206,6 +247,36 @@ class ProtocolTest(unittest.TestCase):
         self.assertTrue(cancel["result"]["accepted"])
         self.assertEqual(result["method"], "result")
         self.assertEqual(result["params"]["status"], "cancelled")
+        self.worker.stop()
+
+    def test_fixture_mail_task_is_advertised_and_executes_over_stdio(self) -> None:
+        self.worker.send(initialize_request())
+        initialized = self.worker.next_message()["result"]
+        names = {
+            capability["name"] for capability in initialized["manifest"]["capabilities"]
+        }
+        self.assertIn("mail.otp.poll", names)
+
+        with tempfile.TemporaryDirectory(prefix="keypool-python-mail-") as run_directory:
+            request, address = mail_task_request(run_directory)
+            self.worker.send(
+                {"jsonrpc": "2.0", "id": 2, "method": "execute", "params": request}
+            )
+            acknowledgement = self.worker.next_message()
+            event = self.worker.next_message()
+            result = self.worker.next_message()
+
+            self.assertTrue(acknowledgement["result"]["accepted"])
+            self.assertEqual(event["method"], "event")
+            self.assertEqual(event["params"]["stage"], "mail.otp.poll.running")
+            self.assertEqual(result["method"], "result")
+            self.assertEqual(result["params"]["status"], "succeeded")
+            encoded = json.dumps(result)
+            self.assertNotIn("F1X2T3", encoded)
+            self.assertNotIn(address, encoded)
+            value_ref = result["params"]["outputs"][0]["valueRef"]
+            self.assertTrue(Path(value_ref.removeprefix("file://")).is_file())
+
         self.worker.stop()
 
 
