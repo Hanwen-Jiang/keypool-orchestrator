@@ -32,6 +32,8 @@
 - [x] Recorded Python dependency baseline: 10 additional tests cannot import because `curl_cffi` is absent from the current interpreter.
 - [x] Recorded local toolchain: Go 1.26.1, Node 26.4.0, Python 3.12.13, SQLite 3.51.0, GNU Make 3.81.
 - [x] Phase 0 Task 1 schema gate: eight v1 schemas, eight valid examples, eight rejected invalid examples, embedded canonical loading, and unknown-schema rejection pass through `make schema`.
+- [x] Phase 0 Task 2 protocol gate: framing/version/4 MiB limits, manifest negotiation, health, capability drift validation, execute ordering, job/attempt correlation, monotonic events, deadline cancellation, terminal-result race handling, structured redaction, and the Go reference worker pass under `go test ./... -race -count=1`.
+- [x] Shared black-box runner result for Go: `PASS worker=hello-go protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
 
 ## Phase Gates
 
@@ -108,4 +110,4 @@
 
 ## Exact Next Task
 
-Execute Phase 0 Task 2: write failing JSON-RPC framing, protocol-negotiation, event/result, deadline, cancellation, and redaction tests before implementing Worker Protocol v1 and the Go reference worker.
+Execute Phase 0 Task 3: write language-local failing protocol tests, then implement dependency-light Node and Python hello workers and run the same black-box contract suite against all three languages.
