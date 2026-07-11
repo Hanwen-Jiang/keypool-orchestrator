@@ -12,6 +12,7 @@ const EXPECTED_HASHES = Object.freeze({
   'lib/session-store.js': 'c271b192d8eeb3437ba87866506cde44ccfafb4f86e4d882800035f8b19231c4',
   'refresh-github-sessions.js': '72c3e4f51ab61b83d32185007f721e830617d06a513ec2a3cbd41fa72e58632c',
   'lib/github-session-rescreener.js': 'c8515ba26fa76782e3a6b5cc4f3b940ab5e35fc9ab0a0b479056766379dfb9e8',
+  'lib/pool-watcher.js': '5d430fe23f6fc86df875c09d945c9ac1d03f0cab2427ace7aa88df49450396c1',
 });
 
 const LOAD_ALLOWLIST = new Set([
@@ -22,6 +23,7 @@ const LOAD_ALLOWLIST = new Set([
   'lib/identity.js',
   'lib/session-store.js',
   'lib/site-groups.js',
+  'lib/pool-watcher.js',
   'refresh-github-sessions.js',
 ]);
 

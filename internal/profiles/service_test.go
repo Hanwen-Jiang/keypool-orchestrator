@@ -133,3 +133,34 @@ func TestServiceRejectsConventionalPlaintextSecretFields(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceRequiresReferencesInsideSecretReferenceMaps(t *testing.T) {
+	repository, databaseHandle, _ := openProfileTestRepository(t)
+	service := NewService(repository, ServiceOptions{Now: func() time.Time { return profileTestTime }})
+	plainValue := strings.Repeat("y", 24)
+	_, err := service.CreateRevision(context.Background(), "unsafe-reference-map", "v1", map[string]any{
+		"protocol": "gh-session",
+		"keySecretRefs": map[string]any{
+			"group-default": plainValue,
+		},
+	})
+	if err == nil || strings.Contains(err.Error(), plainValue) {
+		t.Fatalf("plaintext secret reference map error=%v", err)
+	}
+	var count int
+	if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM profile_revisions").Scan(&count); err != nil {
+		t.Fatalf("count rejected reference-map revisions: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("plaintext reference-map revisions=%d want 0", count)
+	}
+	if _, err := service.CreateRevision(context.Background(), "safe-reference-map", "v1", map[string]any{
+		"protocol": "gh-session",
+		"keySecretRefs": map[string]any{
+			"group-default": "env://KEYPOOL_SAFE_GROUP_DEFAULT",
+			"group-team":    "file:///run/secrets/group-team",
+		},
+	}); err != nil {
+		t.Fatalf("create reference-map revision: %v", err)
+	}
+}

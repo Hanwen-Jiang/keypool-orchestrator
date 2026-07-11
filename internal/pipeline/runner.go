@@ -1,0 +1,182 @@
+package pipeline
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+)
+
+type Options struct {
+	Supervisor          *workers.Supervisor
+	CompatibilityWorker workers.ProcessSpec
+	GitHubWorker        workers.ProcessSpec
+	RunRoot             string
+	FixtureRoot         string
+	Now                 func() time.Time
+	LeaseTTL            time.Duration
+}
+
+type Runner struct {
+	database            *sql.DB
+	supervisor          *workers.Supervisor
+	compatibilityWorker workers.ProcessSpec
+	githubWorker        workers.ProcessSpec
+	runRoot             string
+	fixtureRoot         string
+	now                 func() time.Time
+	leaseTTL            time.Duration
+	jobs                *jobs.Service
+	resources           *resources.Store
+}
+
+func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
+	if databaseHandle == nil || options.Supervisor == nil {
+		return nil, fmt.Errorf("pipeline database and worker supervisor are required")
+	}
+	if !filepath.IsAbs(options.RunRoot) || !filepath.IsAbs(options.FixtureRoot) {
+		return nil, fmt.Errorf("pipeline run and fixture roots must be absolute")
+	}
+	if err := os.MkdirAll(options.RunRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("create pipeline run root: %w", err)
+	}
+	if err := os.Chmod(options.RunRoot, 0o700); err != nil {
+		return nil, fmt.Errorf("restrict pipeline run root: %w", err)
+	}
+	fixtureInfo, err := os.Stat(options.FixtureRoot)
+	if err != nil || !fixtureInfo.IsDir() {
+		return nil, fmt.Errorf("pipeline fixture root must be an existing directory")
+	}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	leaseTTL := options.LeaseTTL
+	if leaseTTL <= 0 {
+		leaseTTL = 5 * time.Minute
+	}
+	return &Runner{
+		database:            databaseHandle,
+		supervisor:          options.Supervisor,
+		compatibilityWorker: options.CompatibilityWorker,
+		githubWorker:        options.GitHubWorker,
+		runRoot:             options.RunRoot,
+		fixtureRoot:         options.FixtureRoot,
+		now:                 now,
+		leaseTTL:            leaseTTL,
+		jobs:                jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: now}),
+		resources:           resources.NewStore(databaseHandle, resources.StoreOptions{Now: now}),
+	}, nil
+}
+
+func (runner *Runner) dispatch(
+	ctx context.Context,
+	input workers.DispatchInput,
+) (contracts.JobResult, error) {
+	var eventMutex sync.Mutex
+	var eventErr error
+	result, err := runner.supervisor.Dispatch(ctx, input, func(event contracts.JobEvent) {
+		eventMutex.Lock()
+		defer eventMutex.Unlock()
+		if eventErr != nil {
+			return
+		}
+		payload := map[string]any{"workerSequence": event.Sequence}
+		if event.Progress != nil {
+			payload["progress"] = event.Progress
+		}
+		if len(event.Artifacts) != 0 {
+			payload["artifacts"] = event.Artifacts
+		}
+		_, eventErr = runner.jobs.RecordEvent(ctx, jobs.RecordEventInput{
+			JobID:     event.JobID,
+			AttemptID: event.AttemptID,
+			Stage:     event.Stage,
+			Timestamp: event.Timestamp,
+			Severity:  jobs.EventSeverity(event.Severity),
+			Category:  workflow.ErrorCategory(event.Category),
+			Message:   event.Message,
+			Payload:   payload,
+		})
+	})
+	eventMutex.Lock()
+	recordErr := eventErr
+	eventMutex.Unlock()
+	if recordErr != nil {
+		return contracts.JobResult{}, fmt.Errorf("persist worker event: %w", recordErr)
+	}
+	return result, err
+}
+
+func (runner *Runner) Run(
+	ctx context.Context,
+	job jobs.Job,
+	attempt jobs.Attempt,
+) (daemon.AcquisitionResult, error) {
+	if job.ID == "" || attempt.ID == "" || attempt.JobID != job.ID {
+		return daemon.AcquisitionResult{}, fmt.Errorf("pipeline job and attempt provenance are required")
+	}
+	switch {
+	case job.Protocol == "mail-register" && job.JobType == "site.register":
+		return runner.runMailRegister(ctx, job, attempt)
+	case job.Protocol == "gh-session" && job.JobType == "github.session.produce":
+		return runner.runGitHubSessionProduction(ctx, job, attempt)
+	case job.Protocol == "gh-session" && job.JobType == "site.oauth.consume":
+		return runner.runGitHubOAuthConsumption(ctx, job, attempt)
+	default:
+		return daemon.AcquisitionResult{}, fmt.Errorf(
+			"pipeline does not support protocol %q job type %q",
+			job.Protocol,
+			job.JobType,
+		)
+	}
+}
+
+func (runner *Runner) stageDirectory(jobID, attemptID, stage string) (string, error) {
+	for _, segment := range []string{jobID, attemptID, stage} {
+		if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, "/\\\x00") {
+			return "", fmt.Errorf("pipeline run path segment is invalid")
+		}
+	}
+	directory := filepath.Join(runner.runRoot, jobID, attemptID, stage)
+	relative, err := filepath.Rel(runner.runRoot, directory)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("pipeline stage directory escapes run root")
+	}
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return "", fmt.Errorf("create pipeline stage directory: %w", err)
+	}
+	if err := os.Chmod(directory, 0o700); err != nil {
+		return "", fmt.Errorf("restrict pipeline stage directory: %w", err)
+	}
+	return directory, nil
+}
+
+func decodeJobConfig(job jobs.Job, field string, target any) error {
+	var snapshot struct {
+		Config map[string]json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal([]byte(job.ResolvedConfigJSON), &snapshot); err != nil {
+		return fmt.Errorf("decode pipeline job snapshot: %w", err)
+	}
+	raw, exists := snapshot.Config[field]
+	if !exists {
+		return fmt.Errorf("pipeline job snapshot is missing %q configuration", field)
+	}
+	if err := json.Unmarshal(raw, target); err != nil {
+		return fmt.Errorf("decode pipeline %s configuration: %w", field, err)
+	}
+	return nil
+}

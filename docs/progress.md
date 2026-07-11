@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 5 scheduling and end-to-end vertical slices.
+**Current phase:** Phase 6 AI slots and MCP.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -37,6 +37,9 @@
 - Model, group, balance, and key-health probes are explicit optional stages with a 30-second ceiling. Probe failures retain the acquired credential and emit only a fixed redacted summary under the configured continue/pause policy.
 - Local sink records and route markers are separate owner-only files. Sub2API and custom HTTP sinks resolve secrets only at delivery time, use remote idempotency lookup before upsert, and send fixed public credential projections plus adapter-declared mappings.
 - Legacy JSONL/JSON/CSV imports are read-only, content-address secret material into owner-only files, deduplicate by source fingerprint and credential identity, and commit importer seen-state only after an entire batch parses successfully.
+- Persistent schedules use compare-and-swap decision sequences and store every decision plus random-window or inventory state. Manual CLI, dynamic API, random-window, and pool-demand policies share one trigger service whose created/existing result comes from the job insertion transaction.
+- Worker-owned resources are controller-persisted with create/update/quarantine/release semantics, owner-only artifact containment, immutable creation provenance, active inventory, and atomic lease selection. GitHub production and OAuth consumption use independent minimal profile revisions while sharing this resource pool.
+- Worker event sequences are local to one worker process; the controller records them under an attempt-global sequence and retains the worker sequence in sanitized payload evidence. A claimed OTP binds its owner-only material reference to the resource so restart recovery skips mailbox polling and resumes at site execution.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
 - No license is selected without user confirmation.
 
@@ -82,6 +85,9 @@
 - [x] Fresh Task 13 verification: compatibility source characterization passes 8 tests and the Python worker passes 46 offline tests; ruff passes and strict mypy reports no issues across 34 source files; the shared Python worker contract reports all six cases passing; `make fmt-check lint test schema secret-scan`, `go test ./... -race -count=1`, `make test-contract`, `go build ./...`, and `git diff --check` pass. Node remains at 13 tests and the scanner reports `PASS secret-scan findings=0`.
 - [x] Phase 5 Task 14 normalization/sink/import gate: Node OAuth and Python mail-register normalize into the same credential contract and deliver through one SQLite outbox/local sink; optional probes are explicit, bounded, and non-destructive; two fake Sub2API panels receive distinct group and mutable-field mappings; custom HTTP v1 supports health/discovery/lookup/upsert with a public credential allowlist; and legacy JSONL/JSON/CSV imports are read-only, repeatable, deduplicated, permission-restricted, and redacted.
 - [x] Fresh Task 14 verification: `go test ./internal/credentials ./internal/sinks ./internal/importer ./internal/testserver -race -count=1` passes; compatibility source characterization passes 9 tests including the hash-pinned legacy importer; `make verify` passes Go vet/tests, Node 13 tests, Python 46 tests, ruff, strict mypy across 34 files, schemas, and secret scan with 0 findings; all three Worker Protocol contracts pass; `go test ./... -race -count=1`, `go build ./...`, and `git diff --check` pass. A malformed later import file is proven not to commit earlier source or credential dedupe state.
+- [x] Phase 5 Task 15 scheduling/e2e gate: persistent random-window and pool-demand decisions retain next-run/inventory state across restart, enforce quiet hours, lookahead, burst and concurrency caps, and keep GitHub production stock independent. CLI, REST, daemon, and scheduler use one trigger path; 16-way concurrent trigger tests report exactly one created job. Controller resources persist worker lifecycle updates, exclude leased/quarantined/released stock, and assign one active session once under concurrency.
+- [x] Fixture-backed mail-register executes the real compatibility worker over stdio from mailbox lease through OTP claim, site registration, normalization, and outbox. A pre-site worker-start failure resumes from the persisted OTP material with one site-worker start; a post-outbox sink failure survives daemon restart with one acquisition, one credential, and one delivery. Fixture-backed GitHub production commits a resource-only session job; a separately profiled OAuth job leases and consumes it, updates resource state, and delivers through the same outbox/sink contract without implicitly creating another production job.
+- [x] Fresh Task 15 verification: `make verify` passes Go vet/tests, Node 13 tests, Python 46 tests, ruff, strict mypy across 34 files, schemas, and secret scan with 0 findings; all three Worker Protocol black-box contracts pass; `go test ./internal/... ./test/e2e/... -race -count=1`, `go build ./...`, and `git diff --check` pass. Read-only source characterization passes Node 7/7 and Python scheduler/adapter 6/6 with pinned source roots.
 
 ## Phase Gates
 
@@ -133,6 +139,8 @@
 - [x] Multiple fake Sub2API instances receive distinct mappings from one profile.
 - [x] Upload retry remains independent from acquisition retry.
 - [x] Legacy imports are repeatable, deduplicated, read-only, and redacted.
+- [x] Manual, random-window, dynamic API, and pool-demand triggers persist decisions and deduplicate through one job-creation boundary.
+- [x] Fixture-backed mail-register and gh-session vertical slices prove leases, resource persistence, restart resume, worker events, normalized delivery, and outbox retry.
 
 ### Phase 6: AI slots and MCP
 
@@ -158,4 +166,4 @@
 
 ## Exact Next Task
 
-Execute Phase 5 Task 15: implement persistent manual/random-window/dynamic/pool-demand scheduling policies, connect scheduler decisions to daemon/API/CLI triggers, and prove fixture-backed mail-register and gh-session vertical slices with restart and outbox retry.
+Execute Phase 6 Task 16: implement OpenAI-compatible, Anthropic, Gemini, and custom HTTP LLM adapters plus sanitized task-specific Prompt Packs, beginning with fixture request/response and redaction tests.

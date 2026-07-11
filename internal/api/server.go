@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 )
 
 type ServerOptions struct {
@@ -25,6 +26,7 @@ type ServerOptions struct {
 type Server struct {
 	database       *sql.DB
 	jobs           *jobs.Service
+	triggers       *scheduler.TriggerService
 	tokenHash      [sha256.Size]byte
 	maxBodyBytes   int64
 	requestTimeout time.Duration
@@ -43,6 +45,7 @@ func NewServer(options ServerOptions) *Server {
 	server := &Server{
 		database:       options.Database,
 		jobs:           jobs.NewService(options.Database, jobs.ServiceOptions{Now: options.Now}),
+		triggers:       scheduler.NewTriggerService(options.Database, scheduler.TriggerServiceOptions{Now: options.Now}),
 		tokenHash:      sha256.Sum256(options.BearerToken),
 		maxBodyBytes:   maxBodyBytes,
 		requestTimeout: requestTimeout,

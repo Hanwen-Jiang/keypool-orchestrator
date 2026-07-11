@@ -96,6 +96,31 @@ func TestOutboxRetryDoesNotRerunWorker(t *testing.T) {
 	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 1)
 }
 
+func TestServeRunsSchedulerUntilContextCancellation(t *testing.T) {
+	databaseHandle, _ := openDaemonTestDatabase(t)
+	loop := &daemonSchedulerLoop{started: make(chan struct{})}
+	controller := New(databaseHandle, Options{Scheduler: loop})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Serve(ctx)
+	}()
+	select {
+	case <-loop.started:
+	case <-time.After(time.Second):
+		t.Fatal("daemon did not start scheduler loop")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancel daemon scheduler: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("daemon scheduler ignored context cancellation")
+	}
+}
+
 func openDaemonTestDatabase(t *testing.T) (*sql.DB, *daemonClock) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "daemon.db")
@@ -263,6 +288,16 @@ type daemonSink struct {
 	failuresRemaining int
 	exists            bool
 	upsertCalls       int
+}
+
+type daemonSchedulerLoop struct {
+	started chan struct{}
+}
+
+func (loop *daemonSchedulerLoop) Run(ctx context.Context) error {
+	close(loop.started)
+	<-ctx.Done()
+	return nil
 }
 
 func (sink *daemonSink) LookupByIdempotencyKey(_ context.Context, _ string) (bool, error) {

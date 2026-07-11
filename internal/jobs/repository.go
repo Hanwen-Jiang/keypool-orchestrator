@@ -142,6 +142,17 @@ type TransitionInput struct {
 	Payload   map[string]any
 }
 
+type RecordEventInput struct {
+	JobID     string
+	AttemptID string
+	Stage     string
+	Timestamp time.Time
+	Severity  EventSeverity
+	Category  workflow.ErrorCategory
+	Message   string
+	Payload   map[string]any
+}
+
 type AcquireLeaseInput struct {
 	ID             string
 	ResourceType   string

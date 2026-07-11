@@ -12,6 +12,7 @@ import (
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 )
 
 func main() {
@@ -49,7 +50,15 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	defer databaseHandle.Close()
 
-	controller := daemon.New(databaseHandle, daemon.Options{})
+	triggerService := scheduler.NewTriggerService(databaseHandle, scheduler.TriggerServiceOptions{})
+	schedulerRunner := scheduler.NewRunner(databaseHandle, scheduler.RunnerOptions{
+		Triggerer: triggerService,
+		Inventory: scheduler.NewPersistentInventory(
+			databaseHandle,
+			scheduler.PersistentInventoryOptions{},
+		),
+	})
+	controller := daemon.New(databaseHandle, daemon.Options{Scheduler: schedulerRunner})
 	recovery, err := controller.Recover(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "poold: recover state: %v\n", err)
@@ -74,7 +83,10 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if *recoverOnly {
 		return 0
 	}
-	<-ctx.Done()
+	if err := controller.Serve(ctx); err != nil {
+		_, _ = fmt.Fprintf(stderr, "poold: scheduler: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

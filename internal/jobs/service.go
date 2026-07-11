@@ -36,25 +36,33 @@ func NewService(databaseHandle *sql.DB, options ServiceOptions) *Service {
 }
 
 func (service *Service) CreateJob(ctx context.Context, input CreateJobInput) (Job, error) {
+	job, _, err := service.CreateJobWithStatus(ctx, input)
+	return job, err
+}
+
+func (service *Service) CreateJobWithStatus(
+	ctx context.Context,
+	input CreateJobInput,
+) (Job, bool, error) {
 	if !validSHA256(input.IdempotencyKey) {
-		return Job{}, fmt.Errorf("job idempotency key must be a lowercase SHA-256 value")
+		return Job{}, false, fmt.Errorf("job idempotency key must be a lowercase SHA-256 value")
 	}
 	if input.Protocol != "gh-session" && input.Protocol != "mail-register" {
-		return Job{}, fmt.Errorf("unsupported acquisition protocol %q", input.Protocol)
+		return Job{}, false, fmt.Errorf("unsupported acquisition protocol %q", input.Protocol)
 	}
 	if strings.TrimSpace(input.JobType) == "" || strings.TrimSpace(input.ProfileRevisionID) == "" {
-		return Job{}, fmt.Errorf("job type and profile revision are required")
+		return Job{}, false, fmt.Errorf("job type and profile revision are required")
 	}
 	resolvedConfig := input.ResolvedConfig
 	if resolvedConfig == nil {
 		resolvedConfig = map[string]any{}
 	}
 	if err := profiles.ValidatePersistentConfig(resolvedConfig); err != nil {
-		return Job{}, fmt.Errorf("validate persisted job snapshot: %w", err)
+		return Job{}, false, fmt.Errorf("validate persisted job snapshot: %w", err)
 	}
 	configJSON, err := canonicalObject(resolvedConfig)
 	if err != nil {
-		return Job{}, err
+		return Job{}, false, err
 	}
 	now := service.now().UTC().Format(time.RFC3339Nano)
 	desired := Job{
@@ -70,8 +78,9 @@ func (service *Service) CreateJob(ctx context.Context, input CreateJobInput) (Jo
 	}
 
 	var stored Job
+	var created bool
 	err = database.WithTx(ctx, service.repository.database, func(transaction database.Tx) error {
-		if _, err := transaction.ExecContext(ctx, `
+		result, err := transaction.ExecContext(ctx, `
 			INSERT INTO jobs
 				(id, idempotency_key, protocol, job_type, profile_revision_id, state,
 				 resolved_config_json, created_at, updated_at)
@@ -86,9 +95,15 @@ func (service *Service) CreateJob(ctx context.Context, input CreateJobInput) (Jo
 			desired.ResolvedConfigJSON,
 			desired.CreatedAt,
 			desired.UpdatedAt,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert job: %w", err)
 		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count inserted jobs: %w", err)
+		}
+		created = affected == 1
 		if err := scanJob(transaction.QueryRowContext(ctx, `
 			SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
 			       resolved_config_json, created_at, updated_at
@@ -106,9 +121,9 @@ func (service *Service) CreateJob(ctx context.Context, input CreateJobInput) (Jo
 		return nil
 	})
 	if err != nil {
-		return Job{}, err
+		return Job{}, false, err
 	}
-	return stored, nil
+	return stored, created, nil
 }
 
 func (service *Service) GetJob(ctx context.Context, jobID string) (Job, error) {
@@ -400,4 +415,79 @@ func (service *Service) Transition(ctx context.Context, input TransitionInput) (
 		return Job{}, Event{}, err
 	}
 	return updated, event, nil
+}
+
+func (service *Service) RecordEvent(ctx context.Context, input RecordEventInput) (Event, error) {
+	if input.JobID == "" || input.AttemptID == "" || strings.TrimSpace(input.Stage) == "" ||
+		input.Timestamp.IsZero() || !input.Severity.valid() || input.Message == "" {
+		return Event{}, fmt.Errorf("recorded event requires job, attempt, stage, timestamp, severity, and message")
+	}
+	if input.Category != "" && !input.Category.Valid() {
+		return Event{}, fmt.Errorf("recorded event has unsupported error category")
+	}
+	payloadJSON, err := canonicalObject(input.Payload)
+	if err != nil {
+		return Event{}, err
+	}
+	event := Event{
+		JobID:       input.JobID,
+		AttemptID:   input.AttemptID,
+		Stage:       input.Stage,
+		Timestamp:   input.Timestamp.UTC().Format(time.RFC3339Nano),
+		Severity:    input.Severity,
+		Category:    input.Category,
+		Message:     input.Message,
+		PayloadJSON: payloadJSON,
+	}
+	err = database.WithTx(ctx, service.repository.database, func(transaction database.Tx) error {
+		var attemptCount int
+		if err := transaction.QueryRowContext(ctx, `
+			SELECT COUNT(*)
+			FROM attempts
+			WHERE id = ? AND job_id = ?`,
+			input.AttemptID,
+			input.JobID,
+		).Scan(&attemptCount); err != nil {
+			return fmt.Errorf("verify recorded event attempt: %w", err)
+		}
+		if attemptCount != 1 {
+			return fmt.Errorf("attempt %q does not belong to job %q", input.AttemptID, input.JobID)
+		}
+		if err := transaction.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(sequence), 0) + 1
+			FROM events
+			WHERE attempt_id = ?`, input.AttemptID).Scan(&event.Sequence); err != nil {
+			return fmt.Errorf("derive recorded event sequence: %w", err)
+		}
+		var category any
+		if input.Category != "" {
+			category = input.Category
+		}
+		inserted, err := transaction.ExecContext(ctx, `
+			INSERT INTO events
+				(job_id, attempt_id, sequence, stage, timestamp, severity, category, message, payload_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			event.JobID,
+			event.AttemptID,
+			event.Sequence,
+			event.Stage,
+			event.Timestamp,
+			event.Severity,
+			category,
+			event.Message,
+			event.PayloadJSON,
+		)
+		if err != nil {
+			return fmt.Errorf("insert recorded event: %w", err)
+		}
+		event.ID, err = inserted.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("read recorded event ID: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return Event{}, err
+	}
+	return event, nil
 }

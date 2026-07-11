@@ -28,6 +28,7 @@ func NewMachine() Machine {
 		StateRunning: {
 			StatePaused,
 			StateNormalizing,
+			StateSucceeded,
 		},
 		StatePaused: {
 			StatePreflight,

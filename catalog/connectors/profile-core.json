@@ -80,21 +80,40 @@
           },
           "pool_demand": {
             "type": "object",
-            "required": ["sink_id", "minimum_usable"],
+            "required": [
+              "sink_id",
+              "minimum_usable",
+              "target",
+              "lookahead_seconds",
+              "burst_cap",
+              "snapshot_window",
+              "concurrency",
+              "stock_policy"
+            ],
             "properties": {
               "sink_id": { "type": "string", "x-keypool-ui": { "label": "Demand sink", "help": "Sink whose usable inventory controls demand.", "optionSource": "registry.sinks" } },
-              "minimum_usable": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Minimum usable stock", "help": "Trigger when usable sink inventory falls below this value." } }
+              "minimum_usable": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Minimum usable stock", "help": "Trigger when usable sink inventory falls below this value." } },
+              "target": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Base stock target", "help": "Base usable inventory target before depletion lookahead is applied." } },
+              "lookahead_seconds": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Demand lookahead", "help": "Seconds of observed depletion to include in the effective stock target." } },
+              "burst_cap": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Demand burst cap", "help": "Maximum jobs created by one inventory decision." } },
+              "snapshot_window": { "type": "integer", "minimum": 2, "x-keypool-ui": { "label": "Inventory snapshot window", "help": "Number of persisted observations used to estimate depletion." } },
+              "concurrency": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Demand concurrency", "help": "Maximum active acquisition jobs for this demand policy." } },
+              "stock_policy": { "type": "string", "enum": ["automatic", "manual", "disabled"], "x-keypool-ui": { "label": "Stock policy", "help": "Choose automatic replenishment, observation-only manual control, or disabled stock control." } }
             }
           }
         }
       },
       "github_stock": {
         "type": "object",
-        "required": ["enabled", "target", "trigger_mode"],
+        "required": ["enabled", "target", "trigger_mode", "lookahead_seconds", "burst_cap", "snapshot_window", "concurrency"],
         "properties": {
           "enabled": { "type": "boolean", "x-keypool-ui": { "label": "GitHub stock policy", "help": "Enable independent GitHub-session production stock control." } },
           "target": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "GitHub session target", "help": "Desired active GitHub-session stock." } },
-          "trigger_mode": { "type": "string", "enum": ["manual", "random-window", "pool-demand"], "x-keypool-ui": { "label": "GitHub production trigger", "help": "Configure GitHub-session production independently from site acquisition." } }
+          "trigger_mode": { "type": "string", "enum": ["manual", "random-window", "pool-demand"], "x-keypool-ui": { "label": "GitHub production trigger", "help": "Configure GitHub-session production independently from site acquisition." } },
+          "lookahead_seconds": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "GitHub stock lookahead", "help": "Seconds of session depletion included in the independent stock target." } },
+          "burst_cap": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "GitHub production burst cap", "help": "Maximum session-production jobs created by one stock decision." } },
+          "snapshot_window": { "type": "integer", "minimum": 2, "x-keypool-ui": { "label": "GitHub inventory window", "help": "Persisted session-stock observations used to estimate depletion." } },
+          "concurrency": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "GitHub production concurrency", "help": "Maximum active GitHub-session production jobs." } }
         }
       }
     }

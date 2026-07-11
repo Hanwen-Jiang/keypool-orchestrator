@@ -20,9 +20,14 @@ type SinkResolver interface {
 	Resolve(string) (sinks.Sink, error)
 }
 
+type SchedulerLoop interface {
+	Run(context.Context) error
+}
+
 type AcquisitionResult struct {
-	Credential sinks.CredentialRecord
-	Deliveries []sinks.DeliveryInput
+	Credential   sinks.CredentialRecord
+	Deliveries   []sinks.DeliveryInput
+	ResourceOnly bool
 }
 
 type Options struct {
@@ -31,6 +36,7 @@ type Options struct {
 	Now                 func() time.Time
 	RetryDelay          time.Duration
 	MaxDeliveryAttempts int
+	Scheduler           SchedulerLoop
 }
 
 type RecoverySummary struct {
@@ -43,6 +49,7 @@ type Daemon struct {
 	outbox       *sinks.Outbox
 	runner       Runner
 	sinkResolver SinkResolver
+	scheduler    SchedulerLoop
 }
 
 func New(databaseHandle *sql.DB, options Options) *Daemon {
@@ -55,7 +62,20 @@ func New(databaseHandle *sql.DB, options Options) *Daemon {
 		}),
 		runner:       options.Runner,
 		sinkResolver: options.SinkResolver,
+		scheduler:    options.Scheduler,
 	}
+}
+
+func (daemon *Daemon) Serve(ctx context.Context) error {
+	if daemon.scheduler == nil {
+		<-ctx.Done()
+		return nil
+	}
+	err := daemon.scheduler.Run(ctx)
+	if ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
+		return nil
+	}
+	return err
 }
 
 func (daemon *Daemon) Recover(ctx context.Context) (RecoverySummary, error) {
@@ -106,6 +126,22 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 		acquired, err := daemon.runner.Run(ctx, job, attempt)
 		if err != nil {
 			return fmt.Errorf("run acquisition worker: %w", err)
+		}
+		if acquired.ResourceOnly {
+			if acquired.Credential.ID != "" || len(acquired.Deliveries) != 0 {
+				return fmt.Errorf("resource-only acquisition cannot include credentials or deliveries")
+			}
+			if _, err := daemon.jobs.FinishAttempt(
+				ctx,
+				attempt.ID,
+				jobs.AttemptStateRunning,
+				jobs.AttemptStateSucceeded,
+				nil,
+			); err != nil {
+				return err
+			}
+			_, err = daemon.transition(ctx, job, attempt.ID, workflow.StateSucceeded, "resource.succeeded")
+			return err
 		}
 		acquired.Credential.SourceJobID = job.ID
 		acquired.Credential.SourceAttemptID = attempt.ID

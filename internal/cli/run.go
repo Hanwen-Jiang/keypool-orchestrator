@@ -10,6 +10,7 @@ import (
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 	"github.com/spf13/cobra"
 )
@@ -65,28 +66,23 @@ func (app *application) newRunCommand() *cobra.Command {
 			if !ok || (protocol != "gh-session" && protocol != "mail-register") {
 				return fmt.Errorf("profile revision %q has no supported protocol", revision.ID)
 			}
-			idempotencyKey, err := workflow.JobIdempotencyKey(workflow.JobIdentity{
+			triggered, err := scheduler.NewTriggerService(
+				databaseHandle,
+				scheduler.TriggerServiceOptions{Now: app.now},
+			).Trigger(command.Context(), scheduler.TriggerRequest{
 				ProfileRevisionID: revision.ID,
 				TargetID:          targetID,
 				Protocol:          protocol,
 				TriggerKey:        triggerKey,
-				Request:           map[string]any{"jobType": jobType},
+				JobType:           jobType,
+				Source:            "manual-cli",
 			})
 			if err != nil {
 				return err
 			}
-			job, err := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: app.now}).CreateJob(
+			job, err := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: app.now}).GetJob(
 				command.Context(),
-				jobs.CreateJobInput{
-					IdempotencyKey:    idempotencyKey,
-					Protocol:          protocol,
-					JobType:           jobType,
-					ProfileRevisionID: revision.ID,
-					ResolvedConfig: map[string]any{
-						"targetId": targetID,
-						"config":   config,
-					},
-				},
+				triggered.JobID,
 			)
 			if err != nil {
 				return err

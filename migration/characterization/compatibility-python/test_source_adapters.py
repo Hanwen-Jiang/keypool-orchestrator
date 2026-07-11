@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import random
 import shutil
 import sys
 from types import ModuleType
@@ -21,6 +22,9 @@ SOURCE_HASHES = {
         "d2399e3055031db6082eb28df858a82fd9924245628c7a4182257cd2f6887ad5"
     ),
     "import_upstream_keys.py": "d9e483e4ecd4ecd4b7402e90fad4cda1de845f586999d4c9517281d39e424854",
+    "random_single_mail_register_scheduler.py": (
+        "2ccdc610674fb68fe94e1ae9859b7b7757069c6ff13330e2cf8de9e32227814c"
+    ),
 }
 
 
@@ -86,7 +90,7 @@ def load_pure_functions(relative_path: str, names: set[str]) -> dict[str, Any]:
         ],
         type_ignores=[],
     )
-    namespace: dict[str, Any] = {"hashlib": hashlib}
+    namespace: dict[str, Any] = {"hashlib": hashlib, "random": random}
     exec(compile(ast.fix_missing_locations(module), str(path), "exec"), namespace)
     return namespace
 
@@ -197,3 +201,24 @@ def test_source_importer_hashes_and_deduplicates_keys() -> None:
     )
     assert remote_unique == []
     assert remote_duplicate_count == 1
+
+
+def test_source_random_window_is_seeded_and_bounded() -> None:
+    source = load_pure_functions(
+        "random_single_mail_register_scheduler.py",
+        {"compute_sleep_seconds"},
+    )
+
+    first = source["compute_sleep_seconds"](
+        min_hours=1,
+        max_hours=2,
+        seed="fixture-seed",
+    )
+    second = source["compute_sleep_seconds"](
+        min_hours=1,
+        max_hours=2,
+        seed="fixture-seed",
+    )
+
+    assert first == second == 4526
+    assert 3600 <= first <= 7200

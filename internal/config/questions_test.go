@@ -138,9 +138,19 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"triggers.api.enabled",
 		"triggers.pool_demand.sink_id",
 		"triggers.pool_demand.minimum_usable",
+		"triggers.pool_demand.target",
+		"triggers.pool_demand.lookahead_seconds",
+		"triggers.pool_demand.burst_cap",
+		"triggers.pool_demand.snapshot_window",
+		"triggers.pool_demand.concurrency",
+		"triggers.pool_demand.stock_policy",
 		"github_stock.enabled",
 		"github_stock.target",
 		"github_stock.trigger_mode",
+		"github_stock.lookahead_seconds",
+		"github_stock.burst_cap",
+		"github_stock.snapshot_window",
+		"github_stock.concurrency",
 	} {
 		if _, ok := byID[id]; !ok {
 			t.Errorf("approved wizard question %q was not generated", id)

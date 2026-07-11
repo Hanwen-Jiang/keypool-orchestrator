@@ -37,7 +37,10 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		"registry_installations",
 		"registry_proposals",
 		"resource_leases",
+		"resources",
+		"schedule_events",
 		"schema_migrations",
+		"schedules",
 		"sink_deliveries",
 		"sites",
 	}
@@ -69,6 +72,8 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 	}{
 		{version: 1, name: "initial"},
 		{version: 2, name: "one-active-attempt"},
+		{version: 3, name: "persistent-schedules"},
+		{version: 4, name: "worker-resources"},
 	}
 	var migrationIndex int
 	for rows.Next() {

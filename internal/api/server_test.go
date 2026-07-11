@@ -82,6 +82,27 @@ func TestServerHealthAuthIdempotencyAndSanitizedStatus(t *testing.T) {
 		t.Fatalf("duplicate run first=%#v second=%#v", firstRun, secondRun)
 	}
 	assertAPITableCount(t, databaseHandle, "jobs", 1)
+	var resolvedConfigJSON string
+	if err := databaseHandle.QueryRow(
+		"SELECT resolved_config_json FROM jobs WHERE id = ?",
+		runID,
+	).Scan(&resolvedConfigJSON); err != nil {
+		t.Fatalf("load API trigger snapshot: %v", err)
+	}
+	var resolvedConfig map[string]any
+	if err := json.Unmarshal([]byte(resolvedConfigJSON), &resolvedConfig); err != nil {
+		t.Fatalf("decode API trigger snapshot: %v", err)
+	}
+	mergedConfig, _ := resolvedConfig["config"].(map[string]any)
+	triggerMetadata, _ := resolvedConfig["trigger"].(map[string]any)
+	if mergedConfig["protocol"] != "mail-register" ||
+		mergedConfig["adminKeyRef"] != "env://EXAMPLE_PANEL_ADMIN_KEY" ||
+		triggerMetadata["source"] != "dynamic-api" {
+		t.Fatalf("API trigger snapshot=%#v", resolvedConfig)
+	}
+	if strings.Contains(resolvedConfigJSON, "trigger-fixture") {
+		t.Fatalf("raw API idempotency key was persisted: %s", resolvedConfigJSON)
+	}
 
 	status := performAPIRequest(t, server, http.MethodGet, "/v1/runs/"+runID, nil, "Bearer "+authValue, "")
 	if status.Code != http.StatusOK {

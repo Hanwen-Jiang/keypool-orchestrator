@@ -121,6 +121,34 @@ func TestProfileCommandsAndRunUsePersistentImmutableState(t *testing.T) {
 	if firstJob["id"] == "" || firstJob["id"] != secondJob["id"] || firstJob["state"] != "queued" {
 		t.Fatalf("idempotent runs first=%#v second=%#v", firstJob, secondJob)
 	}
+	databaseHandle, err := database.Open(
+		context.Background(),
+		filepath.Join(dataDirectory, "keypool.db"),
+		database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open CLI trigger database: %v", err)
+	}
+	defer databaseHandle.Close()
+	var resolvedConfigJSON string
+	if err := databaseHandle.QueryRow(
+		"SELECT resolved_config_json FROM jobs WHERE id = ?",
+		firstJob["id"],
+	).Scan(&resolvedConfigJSON); err != nil {
+		t.Fatalf("load CLI trigger snapshot: %v", err)
+	}
+	var resolvedConfig map[string]any
+	if err := json.Unmarshal([]byte(resolvedConfigJSON), &resolvedConfig); err != nil {
+		t.Fatalf("decode CLI trigger snapshot: %v", err)
+	}
+	config, _ := resolvedConfig["config"].(map[string]any)
+	trigger, _ := resolvedConfig["trigger"].(map[string]any)
+	if config["protocol"] != "mail-register" || trigger["source"] != "manual-cli" {
+		t.Fatalf("CLI trigger snapshot=%#v", resolvedConfig)
+	}
+	if strings.Contains(resolvedConfigJSON, "trigger-fixture") {
+		t.Fatalf("raw CLI trigger key was persisted: %s", resolvedConfigJSON)
+	}
 }
 
 func TestConnectorAndSiteAddPersistValidatedManifests(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -52,42 +53,26 @@ func (server *Server) handleCreateRun(writer http.ResponseWriter, request *http.
 	if config == nil {
 		config = map[string]any{}
 	}
-	derivedKey, err := workflow.JobIdempotencyKey(workflow.JobIdentity{
+	triggered, err := server.triggers.Trigger(request.Context(), scheduler.TriggerRequest{
 		ProfileRevisionID: input.ProfileRevisionID,
 		TargetID:          input.TargetID,
 		Protocol:          input.Protocol,
 		TriggerKey:        idempotencyKey,
-		Request: map[string]any{
-			"jobType": input.JobType,
-			"config":  config,
-		},
-	})
-	if err != nil {
-		writeError(writer, http.StatusBadRequest, "invalid_request")
-		return
-	}
-	var existed int
-	_ = server.database.QueryRowContext(
-		request.Context(),
-		"SELECT COUNT(*) FROM jobs WHERE idempotency_key = ?",
-		derivedKey,
-	).Scan(&existed)
-	job, err := server.jobs.CreateJob(request.Context(), jobs.CreateJobInput{
-		IdempotencyKey:    derivedKey,
-		Protocol:          input.Protocol,
 		JobType:           input.JobType,
-		ProfileRevisionID: input.ProfileRevisionID,
-		ResolvedConfig: map[string]any{
-			"targetId": input.TargetID,
-			"config":   config,
-		},
+		Source:            "dynamic-api",
+		Overrides:         config,
 	})
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, "run_not_created")
 		return
 	}
+	job, err := server.jobs.GetJob(request.Context(), triggered.JobID)
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "run_lookup_failed")
+		return
+	}
 	status := http.StatusAccepted
-	if existed > 0 {
+	if triggered.Existing {
 		status = http.StatusOK
 	}
 	writeJSON(writer, status, projectRun(job))

@@ -38,6 +38,22 @@ func validateConfigValue(value any, path string) error {
 	case map[string]any:
 		for key, child := range typed {
 			childPath := path + "." + key
+			if isSecretReferenceMapField(key) {
+				references, ok := child.(map[string]any)
+				if !ok {
+					return fmt.Errorf("%s must contain a secret-reference object or be omitted", childPath)
+				}
+				for name, rawReference := range references {
+					referenceValue, ok := rawReference.(string)
+					if !ok || referenceValue == "" {
+						return fmt.Errorf("%s.%s must contain a secret reference or be omitted", childPath, name)
+					}
+					if _, err := secrets.ParseReference(referenceValue); err != nil {
+						return fmt.Errorf("%s.%s must contain a supported secret reference", childPath, name)
+					}
+				}
+				continue
+			}
 			if isSecretReferenceField(key) || isSecretValueField(key) {
 				referenceValue, ok := child.(string)
 				if !ok || referenceValue == "" {
@@ -60,6 +76,23 @@ func validateConfigValue(value any, path string) error {
 		}
 	}
 	return nil
+}
+
+func isSecretReferenceMapField(name string) bool {
+	normalized := normalizeFieldName(name)
+	for _, suffix := range []string{
+		"secretrefs",
+		"tokenrefs",
+		"passwordrefs",
+		"apikeyrefs",
+		"adminkeyrefs",
+		"authorizationrefs",
+	} {
+		if strings.HasSuffix(normalized, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSecretReferenceField(name string) bool {

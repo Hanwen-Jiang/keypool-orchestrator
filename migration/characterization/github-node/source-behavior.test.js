@@ -109,3 +109,23 @@ test('OAuth failures keep login-required and suspension outcomes distinct', () =
   assert.equal(isGithubSuspendedError(suspensionFailure), true);
   assert.equal(isGithubLoginRequiredError(suspensionFailure), false);
 });
+
+test('pool demand uses observed depletion, lookahead, and a per-run burst cap', () => {
+  const { depletionRate, computeNeed } = loadSourceModule('lib/pool-watcher.js');
+  const hour = 60 * 60 * 1000;
+  const velocity = depletionRate([
+    { usable: 20, t: 0 },
+    { usable: 14, t: 2 * hour },
+  ]);
+  const demand = computeNeed({
+    usable: 14,
+    velocity,
+    targetMin: 15,
+    lookaheadHours: 2,
+    maxPerRun: 4,
+  });
+
+  assert.equal(velocity, 3);
+  assert.deepEqual(demand, { target: 21, need: 7, toRegister: 4 });
+  assert.equal(depletionRate([{ usable: 10, t: 0 }, { usable: 18, t: hour }]), 0);
+});
