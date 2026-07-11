@@ -168,6 +168,11 @@ func (outbox *Outbox) Deliver(ctx context.Context, deliveryID string, sink Sink)
 	if err != nil {
 		return Delivery{}, err
 	}
+	credential, err := loadCredential(ctx, outbox.database, delivery.CredentialID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	delivery.Credential = credential
 	switch delivery.State {
 	case DeliveryStateDelivered:
 		return delivery, nil
@@ -221,6 +226,7 @@ func (outbox *Outbox) Deliver(ctx context.Context, deliveryID string, sink Sink)
 	if err != nil {
 		return Delivery{}, err
 	}
+	delivery.Credential = credential
 
 	exists, sinkErr := sink.LookupByIdempotencyKey(ctx, delivery.IdempotencyKey)
 	if sinkErr == nil && !exists {
@@ -244,7 +250,12 @@ func (outbox *Outbox) Deliver(ctx context.Context, deliveryID string, sink Sink)
 	); err != nil {
 		return Delivery{}, fmt.Errorf("complete sink delivery: %w", err)
 	}
-	return loadDelivery(ctx, outbox.database, delivery.ID)
+	completed, err := loadDelivery(ctx, outbox.database, delivery.ID)
+	if err != nil {
+		return Delivery{}, err
+	}
+	completed.Credential = credential
+	return completed, nil
 }
 
 func (outbox *Outbox) Recover(ctx context.Context) (int64, error) {

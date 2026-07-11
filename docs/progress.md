@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 5 credential normalization, sinks, and scheduling.
+**Current phase:** Phase 5 scheduling and end-to-end vertical slices.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -33,6 +33,10 @@
 - Site discovery parses only approved public/runtime fields from structured settings, exact `window.__APP_CONFIG__` JSON, and HTML `data-sitekey` attributes. Served HTML, JavaScript, and API text remain bounded SHA-256 evidence and cannot select tools, paths, capabilities, or proposal verification.
 - `new-api`, `sevnx`, `voapi`, `ttflows`, and minimal non-payment Tokaify differences share one fixture family contract. Unknown families, envelopes, preflight fields, and key shapes return typed `unsupported_capability`; interactive challenge requirements return resumable `manual_required`.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
+- Node OAuth and Python mail-register results normalize into one schema-validated `UpstreamCredential`; stable credential identity is derived from site/API/platform/group plus the owner-only secret artifact hash, while provenance contains only versions, references, and hashes.
+- Model, group, balance, and key-health probes are explicit optional stages with a 30-second ceiling. Probe failures retain the acquired credential and emit only a fixed redacted summary under the configured continue/pause policy.
+- Local sink records and route markers are separate owner-only files. Sub2API and custom HTTP sinks resolve secrets only at delivery time, use remote idempotency lookup before upsert, and send fixed public credential projections plus adapter-declared mappings.
+- Legacy JSONL/JSON/CSV imports are read-only, content-address secret material into owner-only files, deduplicate by source fingerprint and credential identity, and commit importer seen-state only after an entire batch parses successfully.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
 - No license is selected without user confirmation.
 
@@ -76,6 +80,8 @@
 - [x] Phase 4 Task 13 adapter gate: four read-only challenge/discovery/family sources are hash-pinned and characterized; 2Captcha and YesCaptcha advertise only complete fixture lifecycles while incomplete CapSolver coverage remains unadvertised; Turnstile, hCaptcha, Tencent fields, GoCaptcha crypto/coordinates, and PIL slide positioning are covered; and discovery preserves prompt-like page/API text only as hashed evidence.
 - [x] Five sanitized panel-family fixtures pass the same preflight, optional OTP, registration, login, group discovery, key create/reveal, and probe contract. Unknown capabilities and shapes are typed, Tokaify hCaptcha is resumable, non-OTP execution leaves OTP absent, mailbox leases are required, and site/challenge secrets are emitted only through owner-only artifacts.
 - [x] Fresh Task 13 verification: compatibility source characterization passes 8 tests and the Python worker passes 46 offline tests; ruff passes and strict mypy reports no issues across 34 source files; the shared Python worker contract reports all six cases passing; `make fmt-check lint test schema secret-scan`, `go test ./... -race -count=1`, `make test-contract`, `go build ./...`, and `git diff --check` pass. Node remains at 13 tests and the scanner reports `PASS secret-scan findings=0`.
+- [x] Phase 5 Task 14 normalization/sink/import gate: Node OAuth and Python mail-register normalize into the same credential contract and deliver through one SQLite outbox/local sink; optional probes are explicit, bounded, and non-destructive; two fake Sub2API panels receive distinct group and mutable-field mappings; custom HTTP v1 supports health/discovery/lookup/upsert with a public credential allowlist; and legacy JSONL/JSON/CSV imports are read-only, repeatable, deduplicated, permission-restricted, and redacted.
+- [x] Fresh Task 14 verification: `go test ./internal/credentials ./internal/sinks ./internal/importer ./internal/testserver -race -count=1` passes; compatibility source characterization passes 9 tests including the hash-pinned legacy importer; `make verify` passes Go vet/tests, Node 13 tests, Python 46 tests, ruff, strict mypy across 34 files, schemas, and secret scan with 0 findings; all three Worker Protocol contracts pass; `go test ./... -race -count=1`, `go build ./...`, and `git diff --check` pass. A malformed later import file is proven not to commit earlier source or credential dedupe state.
 
 ## Phase Gates
 
@@ -123,10 +129,10 @@
 
 ### Phase 5: normalization, sinks, and scheduling
 
-- [ ] Both acquisition protocols deliver through the same fake sink/outbox.
-- [ ] Multiple fake Sub2API instances receive distinct mappings from one profile.
-- [ ] Upload retry remains independent from acquisition retry.
-- [ ] Legacy imports are repeatable, deduplicated, read-only, and redacted.
+- [x] Both acquisition protocols deliver through the same fake sink/outbox.
+- [x] Multiple fake Sub2API instances receive distinct mappings from one profile.
+- [x] Upload retry remains independent from acquisition retry.
+- [x] Legacy imports are repeatable, deduplicated, read-only, and redacted.
 
 ### Phase 6: AI slots and MCP
 
@@ -152,4 +158,4 @@
 
 ## Exact Next Task
 
-Execute Phase 5 Task 14: normalize both acquisition protocols into one credential model, implement local/Sub2API sinks and optional probes, add redacted repeatable legacy imports, and prove acquisition retries remain independent from sink delivery retries.
+Execute Phase 5 Task 15: implement persistent manual/random-window/dynamic/pool-demand scheduling policies, connect scheduler decisions to daemon/API/CLI triggers, and prove fixture-backed mail-register and gh-session vertical slices with restart and outbox retry.

@@ -20,6 +20,7 @@ SOURCE_HASHES = {
     "register_apiporter_eirouter.py": (
         "d2399e3055031db6082eb28df858a82fd9924245628c7a4182257cd2f6887ad5"
     ),
+    "import_upstream_keys.py": "d9e483e4ecd4ecd4b7402e90fad4cda1de845f586999d4c9517281d39e424854",
 }
 
 
@@ -85,7 +86,7 @@ def load_pure_functions(relative_path: str, names: set[str]) -> dict[str, Any]:
         ],
         type_ignores=[],
     )
-    namespace: dict[str, Any] = {}
+    namespace: dict[str, Any] = {"hashlib": hashlib}
     exec(compile(ast.fix_missing_locations(module), str(path), "exec"), namespace)
     return namespace
 
@@ -172,3 +173,27 @@ def test_source_panel_response_and_group_selection_contracts() -> None:
     ]
     assert ttflows["choose_ttflows_group"](groups)["id"] == 2
     assert ttflows["choose_ttflows_group"](groups, group_override="openai high")["id"] == 3
+
+
+def test_source_importer_hashes_and_deduplicates_keys() -> None:
+    source = load_pure_functions(
+        "import_upstream_keys.py",
+        {"_sha256", "deduplicate_keys"},
+    )
+    records = [
+        {"key": "FIXTURE_SOURCE_IMPORT_KEY", "site": "fixture.invalid"},
+        {"key": "FIXTURE_SOURCE_IMPORT_KEY", "site": "fixture.invalid"},
+        {"key": ""},
+    ]
+
+    unique, duplicate_count = source["deduplicate_keys"](records, set())
+
+    expected = hashlib.sha256(b"FIXTURE_SOURCE_IMPORT_KEY").hexdigest()
+    assert duplicate_count == 1
+    assert len(unique) == 1
+    assert unique[0]["_sha256"] == expected
+    remote_unique, remote_duplicate_count = source["deduplicate_keys"](
+        [{"key": "FIXTURE_SOURCE_IMPORT_KEY"}], {expected}
+    )
+    assert remote_unique == []
+    assert remote_duplicate_count == 1

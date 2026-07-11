@@ -65,6 +65,7 @@ type Delivery struct {
 	CreatedAt         string
 	UpdatedAt         string
 	DeliveredAt       string
+	Credential        CredentialRecord
 }
 
 type Sink interface {
