@@ -113,6 +113,29 @@ func TestValidateV1UsesEmbeddedCanonicalSchemas(t *testing.T) {
 	}
 }
 
+func TestGitHubOAuthFixtureEmbedsValidSiteManifest(t *testing.T) {
+	path := filepath.Join(
+		repositoryRoot(t),
+		"testdata",
+		"fixtures",
+		"github-node",
+		"oauth-consume.json",
+	)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read GitHub OAuth fixture %s: %v", path, err)
+	}
+	var fixture struct {
+		Site any `json:"site"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatalf("decode GitHub OAuth fixture %s: %v", path, err)
+	}
+	if err := ValidateV1("site-manifest", fixture.Site); err != nil {
+		t.Fatalf("GitHub OAuth fixture site manifest rejected: %v", err)
+	}
+}
+
 func TestLoadV1RejectsUnknownSchema(t *testing.T) {
 	if _, err := LoadV1("unknown-contract"); err == nil {
 		t.Fatal("unknown schema accepted")

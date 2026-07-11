@@ -1,0 +1,12 @@
+{
+  "name": "@keypool-orchestrator/github-source-characterization",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

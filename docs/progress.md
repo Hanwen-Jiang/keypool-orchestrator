@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 3 Node GitHub worker.
+**Current phase:** Phase 4 Python compatibility worker.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -64,6 +64,8 @@
 - [x] Fresh Task 9 verification: `go test ./cmd/poolctl ./internal/cli ./internal/api -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Go vet is clean, Node and Python worker suites remain at 2 passed each, and the scanner reports `PASS secret-scan findings=0`.
 - [x] Phase 2 Task 10 guided-configuration gate: ten schema-valid catalog manifests generate the approved LLM/mail/proxy/solver/site/key/sink/trigger/GitHub-stock questions; optional empty answers remain absent; diffs redact secret references and retain live option names/IDs; and persistence requires explicit confirmation.
 - [x] Fresh Task 10 verification: `go test ./internal/config ./internal/wizard ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Deleted-group repair emits `stale_remote_config` at `sinks.panel_a.destination_group`, refreshes choices, asks only that node, rejects answers outside the snapshot, and proves both run-only and new-revision outcomes.
+- [x] Phase 3 Task 11 Node-worker gate: seven audited GitHub source files are hash-pinned and characterized without source runtime state; fixture-only session production, verification, refresh, and OAuth consumption are separate advertised tasks; OAuth consumption requires a matching session lease; browser state and key material remain owner-only attempt artifacts referenced from sanitized results; duplicate identities create no resource or artifact; and login-required, suspended, quarantine, partial-key, and cancellation paths are covered.
+- [x] Fresh Task 11 verification: source characterization passes 7 tests against the recorded read-only snapshot; the Node worker passes 13 offline tests; `go run ./cmd/contracttest --worker "node workers/github-node/src/worker.js"` reports all six protocol cases passing; `go test ./... -race -count=1`, `make fmt-check lint test`, `go run ./cmd/secretscan --path .`, and `git diff --check` pass. The OAuth fixture embeds a schema-valid v1 `SiteManifest`, and the scanner reports `PASS secret-scan findings=0`.
 
 ## Phase Gates
 
@@ -96,10 +98,10 @@
 
 ### Phase 3: Node GitHub worker
 
-- [ ] Fixture-backed session production returns a normalized session resource.
-- [ ] Separate OAuth consumption leases and consumes that session.
-- [ ] Production trigger/stock policy is independent.
-- [ ] Refresh, login-invalid, suspension/quarantine, and duplicate-email tests pass.
+- [x] Fixture-backed session production returns a normalized session resource.
+- [x] Separate OAuth consumption leases and consumes that session.
+- [x] Production trigger/stock policy is independent.
+- [x] Refresh, login-invalid, suspension/quarantine, and duplicate-email tests pass.
 
 ### Phase 4: Python compatibility worker
 
@@ -140,4 +142,4 @@
 
 ## Exact Next Task
 
-Execute Phase 3 Task 11: pin and characterize the read-only GitHub source snapshot, then write fixture-backed Node worker task tests before extracting session production, verification, refresh, OAuth consumption, and key creation into focused modules.
+Execute Phase 4 Task 12: characterize the read-only Python mail behavior, then extract shared mail contracts and OTP correlation before adding fixture-backed API, IMAP, and POP providers behind Worker Protocol v1.

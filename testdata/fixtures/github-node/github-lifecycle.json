@@ -1,0 +1,53 @@
+{
+  "registration": {
+    "active": {
+      "outcome": "active",
+      "otpRequired": true,
+      "proxyAffinityRef": "proxy-fixture",
+      "browserState": {
+        "entries": [
+          {
+            "kind": "http-cookie",
+            "name": "user_session",
+            "value": "EXAMPLE_GITHUB_COOKIE",
+            "domain": ".github.com",
+            "path": "/",
+            "httpOnly": true,
+            "secure": true,
+            "sameSite": "Lax"
+          }
+        ],
+        "origins": []
+      }
+    },
+    "duplicateEmail": {
+      "outcome": "duplicate_email"
+    }
+  },
+  "verification": {
+    "active": { "outcome": "active" },
+    "loginRequired": { "outcome": "login_required" },
+    "suspended": { "outcome": "suspended" }
+  },
+  "refresh": {
+    "active": {
+      "outcome": "active",
+      "browserState": {
+        "entries": [
+          {
+            "kind": "http-cookie",
+            "name": "user_session",
+            "value": "EXAMPLE_REFRESHED_GITHUB_COOKIE",
+            "domain": ".github.com",
+            "path": "/",
+            "httpOnly": true,
+            "secure": true,
+            "sameSite": "Lax"
+          }
+        ],
+        "origins": []
+      }
+    },
+    "suspended": { "outcome": "suspended" }
+  }
+}

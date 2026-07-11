@@ -3,16 +3,29 @@
 
 const { LineCodec } = require('./jsonrpc');
 const { PROTOCOL, manifest } = require('./manifest');
+const { produceSession } = require('./github/register');
+const { refreshSession } = require('./github/refresh');
+const { verifySession } = require('./github/verify');
+const { consumeOAuthSession } = require('./oauth/consume');
+const { cancelled, failed } = require('./task-result');
 
 const REDACTED = '[REDACTED]';
 
+const DEFAULT_HANDLERS = new Map([
+  ['github.session.produce', produceSession],
+  ['github.session.verify', verifySession],
+  ['github.session.refresh', refreshSession],
+  ['site.oauth.consume', consumeOAuthSession],
+]);
+
 class WorkerServer {
-  constructor(input, output, errorOutput) {
+  constructor(input, output, errorOutput, options = {}) {
     this.codec = new LineCodec(input, output);
     this.errorOutput = errorOutput;
     this.initialized = false;
     this.active = new Map();
     this.tasks = new Set();
+    this.handlers = options.handlers || DEFAULT_HANDLERS;
   }
 
   async run() {
@@ -70,7 +83,9 @@ class WorkerServer {
   async accept(message) {
     const request = message.params;
     if (!validJobRequest(request)) return this.error(message.id, -32005, 'invalid job request');
-    if (request.taskType !== 'hello.echo') return this.error(message.id, -32004, 'unsupported task type');
+    if (request.taskType !== 'hello.echo' && !this.handlers.has(request.taskType)) {
+      return this.error(message.id, -32004, 'unsupported task type');
+    }
     if (this.active.has(request.attemptId)) return this.error(message.id, -32003, 'duplicate active attempt');
 
     const controller = new AbortController();
@@ -87,10 +102,46 @@ class WorkerServer {
       throw error;
     }
 
-    const task = this.executeHello(request, attempt)
+    const task = this.executeTask(request, attempt)
       .catch(() => { this.errorOutput.write('github-node attempt output failed\n'); })
       .finally(() => this.tasks.delete(task));
     this.tasks.add(task);
+  }
+
+  executeTask(request, attempt) {
+    if (request.taskType === 'hello.echo') return this.executeHello(request, attempt);
+    return this.executeHandler(request, attempt);
+  }
+
+  async executeHandler(request, attempt) {
+    const redactor = makeRedactor(request.transientSecrets);
+    await this.notify('event', {
+      schemaVersion: 'v1',
+      jobId: request.jobId,
+      attemptId: request.attemptId,
+      sequence: 1,
+      stage: `${request.taskType}.running`,
+      timestamp: new Date().toISOString(),
+      severity: 'info',
+      message: 'fixture task started',
+      artifacts: [],
+    });
+
+    let result;
+    try {
+      const handler = this.handlers.get(request.taskType);
+      result = await handler(request, { signal: attempt.controller.signal });
+      if (attempt.controller.signal.aborted) result = cancelled(request);
+      if (!validTaskResult(result, request)) {
+        result = failed(request, 'fatal', 'worker task returned an invalid result');
+      }
+    } catch (error) {
+      result = failed(request, 'fatal', redactor(String(error.message || error)).slice(0, 2048));
+    }
+
+    clearTimeout(attempt.deadlineTimer);
+    if (this.active.get(request.attemptId) === attempt) this.active.delete(request.attemptId);
+    await this.notify('result', redactDocument(result, redactor));
   }
 
   async cancel(message) {
@@ -203,6 +254,31 @@ function makeRedactor(secretMap) {
   };
 }
 
+function redactDocument(value, redactor) {
+  if (typeof value === 'string') return redactor(value);
+  if (Array.isArray(value)) return value.map((item) => redactDocument(item, redactor));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, redactDocument(child, redactor)]),
+  );
+}
+
+function validTaskResult(result, request) {
+  return Boolean(
+    result
+      && result.schemaVersion === 'v1'
+      && result.jobId === request.jobId
+      && result.attemptId === request.attemptId
+      && ['succeeded', 'failed', 'cancelled', 'paused'].includes(result.status)
+      && Array.isArray(result.outputs)
+      && Array.isArray(result.resourceUpdates)
+      && result.diagnostics
+      && Array.isArray(result.diagnostics.artifactRefs)
+      && result.retry
+      && typeof result.retry.recommended === 'boolean'
+  );
+}
+
 async function main() {
   const server = new WorkerServer(process.stdin, process.stdout, process.stderr);
   await server.run();
@@ -215,4 +291,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { WorkerServer, makeRedactor, validJobRequest, waitForDelay };
+module.exports = {
+  WorkerServer,
+  makeRedactor,
+  redactDocument,
+  validJobRequest,
+  validTaskResult,
+  waitForDelay,
+};

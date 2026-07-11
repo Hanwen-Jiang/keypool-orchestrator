@@ -1,0 +1,91 @@
+{
+  "site": {
+    "schemaVersion": "v1",
+    "siteId": "fixture-site",
+    "version": "1.0.0",
+    "origins": {
+      "site": "https://fixture-site.invalid",
+      "api": "https://api.fixture-site.invalid"
+    },
+    "panelFamily": "new-api",
+    "registration": {
+      "available": false
+    },
+    "authMethods": ["github-oauth"],
+    "otp": {
+      "required": false,
+      "stage": "none",
+      "addressSourceCapabilities": [],
+      "messageSourceCapabilities": [],
+      "senderDomains": [],
+      "subjectTerms": []
+    },
+    "challenges": [],
+    "endpoints": {
+      "oauthCallback": {
+        "method": "GET",
+        "path": "/oauth/github"
+      },
+      "listGroups": {
+        "method": "GET",
+        "path": "/api/user/group"
+      },
+      "createKey": {
+        "method": "POST",
+        "path": "/api/token"
+      }
+    },
+    "keyOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selected_groups"],
+      "properties": {
+        "selected_groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "probes": {
+      "groups": true,
+      "models": false,
+      "balance": false,
+      "keyHealth": false
+    },
+    "evidence": [
+      {
+        "source": "generated-artifact",
+        "reference": "testdata/fixtures/github-node/oauth-consume.json"
+      }
+    ]
+  },
+  "callbackHtml": "<a href=\"https://fixture-site.invalid/oauth/github?code=EXAMPLE_OAUTH_CODE&amp;state=fixture-state\">continue</a>",
+  "callbackURL": "https://fixture-site.invalid/oauth/github?code=EXAMPLE_OAUTH_CODE&state=fixture-state",
+  "redirects": [
+    {
+      "status": 302,
+      "url": "https://fixture-site.invalid/oauth/github?code=EXAMPLE_OAUTH_CODE&state=fixture-state",
+      "location": "/dashboard"
+    },
+    {
+      "status": 200,
+      "url": "https://fixture-site.invalid/dashboard"
+    }
+  ],
+  "selectedGroups": [
+    { "id": "group-default", "name": "Default" },
+    { "id": "group-team", "name": "Team" }
+  ],
+  "oauth": {
+    "outcome": "succeeded",
+    "keys": [
+      { "groupId": "group-default", "inputName": "fixture.key.group-default" },
+      { "groupId": "group-team", "inputName": "fixture.key.group-team" }
+    ]
+  },
+  "failures": {
+    "loginRequired": { "outcome": "github_login_required" },
+    "suspended": { "outcome": "github_suspended" }
+  }
+}

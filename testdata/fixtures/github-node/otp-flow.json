@@ -1,0 +1,16 @@
+{
+  "requested": {
+    "state": "requested",
+    "requestRef": "otp-request-fixture",
+    "requestedAt": "2026-07-11T21:59:00.000Z"
+  },
+  "received": {
+    "state": "received",
+    "messageRef": "message-fixture",
+    "codeInputName": "fixture.otp.code"
+  },
+  "timeout": {
+    "state": "timeout",
+    "reasonCode": "otp_poll_timeout"
+  }
+}
