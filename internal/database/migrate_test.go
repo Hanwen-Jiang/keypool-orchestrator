@@ -74,6 +74,7 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		{version: 2, name: "one-active-attempt"},
 		{version: 3, name: "persistent-schedules"},
 		{version: 4, name: "worker-resources"},
+		{version: 5, name: "registry-installation-approval"},
 	}
 	var migrationIndex int
 	for rows.Next() {
@@ -109,5 +110,80 @@ func TestApplyMigrationRejectsChangedChecksum(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "checksum changed") {
 		t.Fatalf("changed migration checksum error=%v", err)
+	}
+}
+
+func TestRegistryInstallationApprovalMigrationDefinesDefaultAndPersistsExplicitApproval(t *testing.T) {
+	databaseHandle := openTestDatabase(t)
+	rows, err := databaseHandle.QueryContext(context.Background(), `PRAGMA table_info(registry_installations)`)
+	if err != nil {
+		t.Fatalf("inspect registry installation columns: %v", err)
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var columnID, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&columnID, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			t.Fatalf("scan registry installation column: %v", err)
+		}
+		if name == "approval_id" {
+			found = true
+			if columnType != "TEXT" || notNull != 1 || !defaultValue.Valid || defaultValue.String != "'legacy-unrecorded'" {
+				t.Fatalf("approval_id type=%q notNull=%d default=%#v", columnType, notNull, defaultValue)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate registry installation columns: %v", err)
+	}
+	if !found {
+		t.Fatal("registry installation approval_id column is missing")
+	}
+
+	ctx := context.Background()
+	if _, err := databaseHandle.ExecContext(ctx, `
+		INSERT INTO registry_proposals
+			(id, subject_kind, subject_id, version, state, proposal_json,
+			 verification_json, content_sha256, created_at)
+		VALUES
+			('proposal-approval-default', 'adapter', 'adapter-default', '1.0.0', 'verified',
+			 '{}', '{}', ?, '2026-07-11T23:00:00Z'),
+			('proposal-approval-explicit', 'adapter', 'adapter-explicit', '1.0.0', 'verified',
+			 '{}', '{}', ?, '2026-07-11T23:00:00Z')`,
+		strings.Repeat("a", 64), strings.Repeat("b", 64),
+	); err != nil {
+		t.Fatalf("seed approval migration proposals: %v", err)
+	}
+	if _, err := databaseHandle.ExecContext(ctx, `
+		INSERT INTO registry_installations
+			(id, subject_kind, subject_id, version, proposal_id, installed_at)
+		VALUES
+			('installation-approval-default', 'adapter', 'adapter-default', '1.0.0',
+			 'proposal-approval-default', '2026-07-11T23:01:00Z')`); err != nil {
+		t.Fatalf("insert default approval installation: %v", err)
+	}
+	if _, err := databaseHandle.ExecContext(ctx, `
+		INSERT INTO registry_installations
+			(id, subject_kind, subject_id, version, proposal_id, approval_id, installed_at)
+		VALUES
+			('installation-approval-explicit', 'adapter', 'adapter-explicit', '1.0.0',
+			 'proposal-approval-explicit', 'approval-explicit', '2026-07-11T23:01:00Z')`); err != nil {
+		t.Fatalf("insert explicit approval installation: %v", err)
+	}
+	for installationID, want := range map[string]string{
+		"installation-approval-default":  "legacy-unrecorded",
+		"installation-approval-explicit": "approval-explicit",
+	} {
+		var approvalID string
+		if err := databaseHandle.QueryRowContext(ctx, `
+			SELECT approval_id FROM registry_installations WHERE id = ?`, installationID,
+		).Scan(&approvalID); err != nil {
+			t.Fatalf("load %s approval: %v", installationID, err)
+		}
+		if approvalID != want {
+			t.Fatalf("%s approval=%q want %q", installationID, approvalID, want)
+		}
 	}
 }

@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 6 AI slots and MCP.
+**Current phase:** Phase 7 distribution and publication readiness.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -44,6 +44,11 @@
 - Managed LLM adapters snapshot validated configuration, reject canonical header conflicts, resolve API keys and secret headers for each request, clone caller HTTP clients with redirect following disabled, bound request/response bodies and time, dynamically redact reflected values, and map one proposal response schema through OpenAI-compatible, Anthropic, Gemini, or declarative custom HTTP protocols.
 - Managed-AI and Prompt-Pack modes prepare one immutable `ProposalRequest` snapshot. Raw evidence appears only in explicitly labeled `untrusted-data` envelopes; the shared draft parser binds request/task/subject identity, exact evidence hashes, trusted tests/acceptance, content-addressed artifacts, and controller-selected relative artifact roots.
 - Prompt Pack bundles preflight the complete path tree, reject symlink ancestors, stage every owner-only directory/file before replacement, and retain the previous destination on validation or staging failure.
+- The MCP server negotiates protocol `2025-06-18` over bounded newline-delimited JSON-RPC stdio. Every tool publishes closed input/output schemas and returns fixed structured failure codes without serializing underlying error text.
+- Production profile option discovery reads installed site/sink identities from SQLite and discovers configured Sub2API groups with request-scoped secret resolution, bounded HTTP, and redirects disabled. Other connector-specific discovery remains behind the same injectable `OptionDiscoverer` contract.
+- Proposal fixture paths reject every symlink component. Adapter contract checks stage content-addressed source/test artifacts in a private temporary module, execute a fixed language-specific test command with a scrubbed environment, then run the repository contract suite; overflow is a hard error and command output persists only as SHA-256 evidence.
+- Registry installation never writes generated code into the live source tree. One transactional SQLite current-installation pointer resolves to the immutable proposal document and its content-addressed artifacts; site/connector manifests update their controller tables in the same transaction, while adapter consumers resolve `CurrentProposal`. Rollback writes a new approved installation history row and switches the pointer without deleting proposals or prior installations.
+- Install, rollback, and optional live probes require persisted explicit approval IDs. Migration 0005 preserves pre-migration rows with the non-empty `legacy-unrecorded` marker while all service-created installation rows require a caller-supplied approval ID.
 - No license is selected without user confirmation.
 
 ## Completed Evidence Checks
@@ -95,6 +100,10 @@
 - [x] Managed-AI and external Prompt-Pack fixtures use the same task prompt, response schema, evidence index, trusted artifact roots, and `ParseProposalDraft` boundary. Drafts with changed IDs/tasks/evidence, mismatched content hashes, injected commands/acceptance, duplicate or escaping artifacts, unknown fields, or trailing data are rejected.
 - [x] All five task-specific Prompt Packs contain sanitized evidence envelopes/indexes, canonical schemas, fixture references, MCP sequences, executable tests, acceptance criteria, and standalone documentation. Bundle writes are deterministic with `0700` directories and `0600` files, reject symlink ancestors/path escape, and leave no partial replacement on failure.
 - [x] Fresh Task 16 verification: `go test ./internal/llm ./internal/promptpack -race -count=1`, `go vet ./internal/llm ./internal/promptpack`, `make verify`, `make test-contract`, `go test ./... -race -count=1`, `go build ./...`, format checks, and `git diff --check` pass. Node reports 13/13, Python 46/46, strict mypy covers 34 files, all three Worker Protocol contracts pass, and secret scan reports 0 findings.
+- [x] Phase 6 Task 17 MCP/registry gate: all 18 required tools expose closed schemas and structured evidence/confidence/unknown/hash/verification projections; initialize/list/call framing, cancellation, frame limits, declarative-first scaffolding, minimal adapter methods/tests, profile validation/options, run inspect/resume, verification, approval, atomic install, content-addressed adapter resolution, and rollback history are covered.
+- [x] Managed-AI and written Prompt-Pack fixtures pass through the same parser and produce equivalent verified proposals. Prompt-like evidence cannot choose tools, paths, methods, checks, or installation state; unverified proposals fail install, failed checks remain draft with typed error codes, and explicitly approved verified site, connector, and adapter proposals install and roll back.
+- [x] Local verification validates canonical proposal/manifest schemas, rejects root-internal and escaping fixture symlinks, runs fixed task fixture suites, executes generated adapter tests in an owner-only staged module with a scrubbed environment, treats bounded-output overflow as a hard failure, and stores only content/command output hashes. Production option discovery returns registry sites/sinks and redirect-safe Sub2API groups without exposing resolved secrets.
+- [x] Fresh Task 17 verification: `go test ./internal/mcp ./internal/registry ./internal/promptpack -race -count=1`, `go vet ./internal/mcp ./internal/registry ./cmd/poolmcp`, `make verify`, `make test-contract`, `go test ./... -race -count=1`, `go build ./...`, `git diff --check`, and `go run ./cmd/secretscan --path .` pass. MCP coverage is 76.4% and registry coverage is 68.4%; Node reports 13/13, Python 46/46, strict mypy covers 34 files, all three Worker Protocol contracts pass, and secret scan reports 0 findings.
 
 ## Phase Gates
 
@@ -151,11 +160,11 @@
 
 ### Phase 6: AI slots and MCP
 
-- [ ] Fixture site yields equivalent verified proposals in Managed-AI and Prompt-Pack modes.
-- [ ] Declarative connectors produce no code adapter.
-- [ ] Custom connector scaffolds only missing methods/tests.
-- [ ] Untrusted evidence cannot inject proposal instructions.
-- [ ] Unverified proposals cannot install; verified installs can roll back.
+- [x] Fixture site yields equivalent verified proposals in Managed-AI and Prompt-Pack modes.
+- [x] Declarative connectors produce no code adapter.
+- [x] Custom connector scaffolds only missing methods/tests.
+- [x] Untrusted evidence cannot inject proposal instructions.
+- [x] Unverified proposals cannot install; verified installs can roll back.
 
 ### Phase 7: distribution and publication readiness
 
@@ -173,4 +182,4 @@
 
 ## Exact Next Task
 
-Execute Phase 6 Task 17: implement the namespaced MCP stdio server and proposal registry lifecycle, beginning with initialize/list/call tests and unverified-install/verified-install/rollback persistence tests.
+Execute Phase 7 Task 18: begin with distribution contract tests for image entrypoints, non-root users, read-only application files, writable data/run mounts, worker command discovery, API readiness, and graceful shutdown before writing Dockerfiles or Compose configuration.
