@@ -1,0 +1,15 @@
+{
+  "family": "ttflows",
+  "siteId": "fixture-ttflows",
+  "otpRequired": true,
+  "responses": {
+    "preflight": {"code": 0, "data": {"registration": true}},
+    "sendOtp": {"code": 0, "data": {"cooldown": 60}},
+    "register": {"code": 0, "data": {"id": 104, "email": "fixture.user@recipient.invalid"}},
+    "login": {"code": 0, "data": {"id": 104, "accessTokenRef": "fixture.ttflows.session"}},
+    "groups": {"code": 0, "data": [{"id": 4, "name": "GPT Low", "platform": "openai", "rate_multiplier": 0.05}, {"id": 2, "name": "GPT Middle", "platform": "openai", "rate_multiplier": 0.11}, {"id": 3, "name": "GPT High", "platform": "openai", "rate_multiplier": 0.35}]},
+    "createKey": {"code": 0, "data": {"id": 204, "name": "fixture-key", "api_key": "FIXTURE_TTFLOWS_KEY", "group_id": 2}},
+    "probes": {"code": 0, "data": {"models": ["fixture-model"], "balance": 3.0, "keyHealth": true}}
+  },
+  "expected": {"groupId": "2", "key": "FIXTURE_TTFLOWS_KEY"}
+}

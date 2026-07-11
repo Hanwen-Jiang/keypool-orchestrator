@@ -1,0 +1,60 @@
+{
+  "providers": [
+    {
+      "providerId": "2captcha",
+      "capabilities": {
+        "turnstile": {
+          "create": {"status": "accepted", "taskId": "fixture-turnstile-task"},
+          "poll": {"status": "ready", "tokenInputName": "fixture.turnstile.solution"},
+          "cancel": {"status": "cancelled"}
+        },
+        "hcaptcha": {
+          "create": {"status": "accepted", "taskId": "fixture-hcaptcha-task"},
+          "poll": {"status": "ready", "tokenInputName": "fixture.hcaptcha.solution"},
+          "cancel": {"status": "cancelled"}
+        },
+        "tencent": {
+          "create": {"status": "accepted", "taskId": "fixture-tencent-task"},
+          "poll": {
+            "status": "ready",
+            "fields": {
+              "tencent_captcha_ticket": "fixture.tencent.ticket",
+              "tencent_captcha_randstr": "fixture.tencent.randstr",
+              "tencent_captcha_app_id": "fixture.tencent.app_id"
+            }
+          },
+          "cancel": {"status": "cancelled"}
+        },
+        "gocaptcha-coordinates": {
+          "create": {"status": "accepted", "taskId": "fixture-coordinate-task"},
+          "poll": {"status": "ready", "coordinates": [{"x": 12, "y": 34}, {"x": 56, "y": 78}]},
+          "cancel": {"status": "cancelled"}
+        }
+      }
+    },
+    {
+      "providerId": "yescaptcha",
+      "capabilities": {
+        "turnstile": {
+          "create": {"status": "accepted", "taskId": "fixture-yes-turnstile-task"},
+          "poll": {"status": "ready", "tokenInputName": "fixture.yes.turnstile.solution"},
+          "cancel": {"status": "cancelled"}
+        },
+        "hcaptcha": {
+          "create": {"status": "accepted", "taskId": "fixture-yes-hcaptcha-task"},
+          "poll": {"status": "ready", "tokenInputName": "fixture.yes.hcaptcha.solution"},
+          "cancel": {"status": "cancelled"}
+        }
+      }
+    },
+    {
+      "providerId": "capsolver",
+      "capabilities": {
+        "turnstile": {
+          "create": {"status": "accepted", "taskId": "fixture-cap-turnstile-task"},
+          "poll": {"status": "ready", "tokenInputName": "fixture.cap.turnstile.solution"}
+        }
+      }
+    }
+  ]
+}

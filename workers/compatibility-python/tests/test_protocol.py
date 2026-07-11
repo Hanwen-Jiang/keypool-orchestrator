@@ -279,6 +279,52 @@ class ProtocolTest(unittest.TestCase):
 
         self.worker.stop()
 
+    def test_fixture_adapter_tasks_are_advertised_and_site_inspection_executes(self) -> None:
+        self.worker.send(initialize_request())
+        initialized = self.worker.next_message()["result"]
+        names = {
+            capability["name"] for capability in initialized["manifest"]["capabilities"]
+        }
+        self.assertTrue(
+            {"challenge.solve", "site.inspect", "site.family.execute"}.issubset(names)
+        )
+        fixture_path = (
+            PACKAGE_ROOT.parents[1]
+            / "testdata"
+            / "fixtures"
+            / "sites"
+            / "discovery.json"
+        )
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="keypool-python-inspect-") as run_directory:
+            request = {
+                "schemaVersion": "v1",
+                "protocolVersion": PROTOCOL,
+                "jobId": "job-python-site-inspect",
+                "attemptId": "attempt-python-site-inspect",
+                "taskType": "site.inspect",
+                "deadline": time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)
+                ),
+                "runDirectory": run_directory,
+                "config": fixture,
+                "transientSecrets": {},
+                "leases": [],
+            }
+            self.worker.send(
+                {"jsonrpc": "2.0", "id": 2, "method": "execute", "params": request}
+            )
+            self.assertTrue(self.worker.next_message()["result"]["accepted"])
+            self.assertEqual(self.worker.next_message()["method"], "event")
+            result = self.worker.next_message()
+            self.assertEqual(result["method"], "result")
+            self.assertEqual(result["params"]["status"], "succeeded")
+            inspection = result["params"]["outputs"][0]["inspection"]
+            self.assertEqual(inspection["panelFamily"], "new-api")
+            self.assertFalse(inspection["proposalVerified"])
+
+        self.worker.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

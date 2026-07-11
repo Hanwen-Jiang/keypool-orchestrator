@@ -1,0 +1,15 @@
+{
+  "family": "voapi",
+  "siteId": "fixture-voapi",
+  "otpRequired": true,
+  "responses": {
+    "preflight": {"code": 0, "data": {"mailRegValidate": true}},
+    "sendOtp": {"code": 0, "data": true},
+    "register": {"code": 0, "data": {"id": 103, "username": "fixture-voapi-user", "tokenRef": "fixture.voapi.registration"}},
+    "login": {"code": 0, "data": {"id": 103, "username": "fixture-voapi-user", "tokenRef": "fixture.voapi.session"}},
+    "groups": {"code": 0, "data": {"groups": [{"id": 2, "name": "Default"}, {"id": 5, "name": "VIP"}]}},
+    "createKey": {"code": 0, "data": {"id": 203, "name": "fixture-key", "key": "FIXTURE_VOAPI_KEY", "groups": [5]}},
+    "probes": {"code": 0, "data": {"models": ["fixture-model"], "balance": 5.0, "keyHealth": true}}
+  },
+  "expected": {"groupId": "5", "key": "FIXTURE_VOAPI_KEY"}
+}

@@ -1,0 +1,16 @@
+{
+  "family": "tokaify",
+  "siteId": "fixture-tokaify",
+  "otpRequired": true,
+  "responses": {
+    "preflight": {"success": true, "data": {"registration_enabled": true}},
+    "sendOtp": {"success": true, "cooldown_seconds": 60},
+    "register": {"success": true, "data": {"user_id": 105, "username": "fixture-tokaify-user"}},
+    "login": {"success": true, "data": {"id": 105, "sessionRef": "fixture.tokaify.session"}},
+    "groups": {"success": true, "data": {"default": {"desc": "Default", "ratio": 1.0}, "gpt-low": {"desc": "GPT", "ratio": 0.8}}},
+    "createKey": {"success": true, "data": {"id": 205, "name": "fixture-key", "group": "gpt-low"}},
+    "revealKey": {"success": true, "data": {"key": "FIXTURE_TOKAIFY_KEY"}},
+    "probes": {"success": true, "data": {"models": ["fixture-model"], "balance": 2.0, "keyHealth": true}}
+  },
+  "expected": {"groupId": "gpt-low", "key": "FIXTURE_TOKAIFY_KEY"}
+}

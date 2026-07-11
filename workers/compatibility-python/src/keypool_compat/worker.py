@@ -7,12 +7,19 @@ import threading
 import time
 from typing import Any, TextIO
 
+from .challenges.task import execute_challenge
 from .mail.task import execute_mail_otp
 from .manifest import PROTOCOL, manifest
 from .protocol import LineCodec, Redactor
+from .sites.task import execute_family, execute_inspection
 
 
-TASK_HANDLERS = {"mail.otp.poll": execute_mail_otp}
+TASK_HANDLERS = {
+    "mail.otp.poll": execute_mail_otp,
+    "challenge.solve": execute_challenge,
+    "site.inspect": execute_inspection,
+    "site.family.execute": execute_family,
+}
 
 
 @dataclass

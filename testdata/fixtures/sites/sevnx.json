@@ -1,0 +1,15 @@
+{
+  "family": "sevnx",
+  "siteId": "fixture-sevnx",
+  "otpRequired": true,
+  "responses": {
+    "preflight": {"code": 0, "data": {"registration": true}},
+    "sendOtp": {"code": 0, "data": {}},
+    "register": {"code": 0, "data": {"id": 102, "username": "fixture-sevnx-user"}},
+    "login": {"code": 0, "data": {"id": 102, "username": "fixture-sevnx-user", "accessTokenRef": "fixture.sevnx.session"}},
+    "groups": {"code": 0, "data": [{"id": "default", "name": "Default", "ratio": 1.0}, {"id": "gpt-team", "name": "GPT Team", "ratio": 1.3}]},
+    "createKey": {"code": 0, "data": {"id": 202, "name": "fixture-key", "key": "FIXTURE_SEVNX_KEY", "group": "gpt-team"}},
+    "probes": {"code": 0, "data": {"models": ["fixture-model"], "balance": 8.0, "keyHealth": true}}
+  },
+  "expected": {"groupId": "gpt-team", "key": "FIXTURE_SEVNX_KEY"}
+}

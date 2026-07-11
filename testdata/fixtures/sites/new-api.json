@@ -1,0 +1,15 @@
+{
+  "family": "new-api",
+  "siteId": "fixture-new-api",
+  "otpRequired": true,
+  "responses": {
+    "preflight": {"success": true, "data": {"registration_enabled": true}},
+    "sendOtp": {"success": true},
+    "register": {"success": true, "data": {"id": 101, "username": "fixture-new-user"}},
+    "login": {"success": true, "data": {"id": 101, "username": "fixture-new-user", "sessionRef": "fixture.new.session"}},
+    "groups": {"success": true, "data": {"default": {"desc": "Default", "ratio": 1.0}, "gpt-pro": {"desc": "GPT Pro", "ratio": 1.5}}},
+    "createKey": {"success": true, "data": {"id": 201, "name": "fixture-key", "key": "FIXTURE_NEW_API_KEY", "group": "gpt-pro"}},
+    "probes": {"success": true, "data": {"models": ["fixture-model"], "balance": 12.5, "keyHealth": true}}
+  },
+  "expected": {"groupId": "gpt-pro", "key": "FIXTURE_NEW_API_KEY"}
+}

@@ -1,0 +1,24 @@
+{
+  "turnstile": {
+    "websiteURL": "https://fixture-site.invalid/email-verify",
+    "siteKey": "0x4AAAAAAFIXTURETurnstileKey",
+    "taskType": "TurnstileTaskProxyless"
+  },
+  "hcaptcha": {
+    "websiteURL": "https://fixture-site.invalid/register",
+    "siteKey": "10000000-fixture-hcaptcha-site-key",
+    "taskType": "HCaptchaTaskProxyless",
+    "rqdata": "FIXTURE_RQDATA"
+  },
+  "tencent": {
+    "websiteURL": "https://fixture-site.invalid/register",
+    "appId": "197704874",
+    "solution": {"ticket": "FIXTURE_TICKET", "randstr": "FIXTURE_RANDSTR"}
+  },
+  "gocaptcha": {
+    "captchaKey": "captcha-key-123",
+    "points": [{"x": 12, "y": 34}, {"x": 56, "y": 78}],
+    "ivHex": "000102030405060708090a0b0c0d0e0f",
+    "encrypted": "AAECAwQFBgcICQoLDA0OD6fDnJBJEWR/pL7CB0gMonw="
+  }
+}

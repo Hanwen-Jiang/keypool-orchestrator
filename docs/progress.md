@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 4 Python compatibility worker.
+**Current phase:** Phase 5 credential normalization, sinks, and scheduling.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -29,6 +29,9 @@
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - API, IMAP, and POP message sources share one immutable mailbox contract and one correlation/claim implementation. Go supplies the mailbox lease and prior durable claims; the Python worker returns a claim resource update and never owns a global mailbox pool.
 - `mail.otp.poll` is fixture-only in the advertised v1 capability. Retrieved OTP values use an owner-only attempt artifact and sanitized reference; address and auth material remain transient request inputs.
+- Challenge providers advertise only supported capabilities with complete fixture-proven create, poll result, and cancel lifecycles. Provider tokens remain optional inputs; challenge tokens and frontend field bundles use owner-only attempt artifacts.
+- Site discovery parses only approved public/runtime fields from structured settings, exact `window.__APP_CONFIG__` JSON, and HTML `data-sitekey` attributes. Served HTML, JavaScript, and API text remain bounded SHA-256 evidence and cannot select tools, paths, capabilities, or proposal verification.
+- `new-api`, `sevnx`, `voapi`, `ttflows`, and minimal non-payment Tokaify differences share one fixture family contract. Unknown families, envelopes, preflight fields, and key shapes return typed `unsupported_capability`; interactive challenge requirements return resumable `manual_required`.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
 - No license is selected without user confirmation.
@@ -70,6 +73,9 @@
 - [x] Fresh Task 11 verification: source characterization passes 7 tests against the recorded read-only snapshot; the Node worker passes 13 offline tests; `go run ./cmd/contracttest --worker "node workers/github-node/src/worker.js"` reports all six protocol cases passing; `go test ./... -race -count=1`, `make fmt-check lint test`, `go run ./cmd/secretscan --path .`, and `git diff --check` pass. The OAuth fixture embeds a schema-valid v1 `SiteManifest`, and the scanner reports `PASS secret-scan findings=0`.
 - [x] Phase 4 Task 12 mail gate: four read-only Python mail modules are hash-pinned and characterized with injected transports and aliases; declarative mail API mapping covers request templates, response fields, cursor pagination, snapshots, polling, resend, cancellation, and stable message IDs; stdlib IMAP UID and POP3 UIDL transports use only attempt inputs; and all three providers share sender/site/time/code correlation plus claim-once behavior.
 - [x] Fresh Task 12 verification: compatibility source characterization passes 4 tests; the Python worker passes 18 offline tests; API, IMAP, and POP pass the same parameterized mailbox contract; ruff and strict mypy pass for 11 source files; `go run ./cmd/contracttest --worker "./.venv/bin/python -m keypool_compat.worker" --env PYTHONPATH=workers/compatibility-python/src` reports all six protocol cases passing; and `go test ./... -race -count=1`, `make fmt-check lint test`, `go run ./cmd/secretscan --path .`, and `git diff --check` pass. The target `.venv` successfully installs declared `dev,compatibility` extras without modifying the source interpreter.
+- [x] Phase 4 Task 13 adapter gate: four read-only challenge/discovery/family sources are hash-pinned and characterized; 2Captcha and YesCaptcha advertise only complete fixture lifecycles while incomplete CapSolver coverage remains unadvertised; Turnstile, hCaptcha, Tencent fields, GoCaptcha crypto/coordinates, and PIL slide positioning are covered; and discovery preserves prompt-like page/API text only as hashed evidence.
+- [x] Five sanitized panel-family fixtures pass the same preflight, optional OTP, registration, login, group discovery, key create/reveal, and probe contract. Unknown capabilities and shapes are typed, Tokaify hCaptcha is resumable, non-OTP execution leaves OTP absent, mailbox leases are required, and site/challenge secrets are emitted only through owner-only artifacts.
+- [x] Fresh Task 13 verification: compatibility source characterization passes 8 tests and the Python worker passes 46 offline tests; ruff passes and strict mypy reports no issues across 34 source files; the shared Python worker contract reports all six cases passing; `make fmt-check lint test schema secret-scan`, `go test ./... -race -count=1`, `make test-contract`, `go build ./...`, and `git diff --check` pass. Node remains at 13 tests and the scanner reports `PASS secret-scan findings=0`.
 
 ## Phase Gates
 
@@ -111,9 +117,9 @@
 
 - [x] API, IMAP, and POP providers pass the same mailbox contract suite.
 - [x] OTP wrong-site, old-mail, reused-ID, concurrent-claim, resend, and timeout tests pass.
-- [ ] Solver manifests advertise only fixture-verified capabilities.
-- [ ] Each supported panel family has sanitized registration/key fixtures.
-- [ ] Unknown behavior returns `unsupported_capability` or `manual_required`.
+- [x] Solver manifests advertise only fixture-verified capabilities.
+- [x] Each supported panel family has sanitized registration/key fixtures.
+- [x] Unknown behavior returns `unsupported_capability` or `manual_required`.
 
 ### Phase 5: normalization, sinks, and scheduling
 
@@ -146,4 +152,4 @@
 
 ## Exact Next Task
 
-Execute Phase 4 Task 13: add fixture-gated challenge capability negotiation, untrusted site discovery, and shared panel-family adapters, returning typed unsupported/manual outcomes for unverified behavior.
+Execute Phase 5 Task 14: normalize both acquisition protocols into one credential model, implement local/Sub2API sinks and optional probes, add redacted repeatable legacy imports, and prove acquisition retries remain independent from sink delivery retries.
