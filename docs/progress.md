@@ -34,6 +34,9 @@
 - [x] Phase 0 Task 1 schema gate: eight v1 schemas, eight valid examples, eight rejected invalid examples, embedded canonical loading, and unknown-schema rejection pass through `make schema`.
 - [x] Phase 0 Task 2 protocol gate: framing/version/4 MiB limits, manifest negotiation, health, capability drift validation, execute ordering, job/attempt correlation, monotonic events, deadline cancellation, terminal-result race handling, structured redaction, and the Go reference worker pass under `go test ./... -race -count=1`.
 - [x] Shared black-box runner result for Go: `PASS worker=hello-go protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
+- [x] Phase 0 Task 3 local gates: Node `node:test` 2 passed; Python pytest 2 passed; Python ruff and strict mypy reported no issues.
+- [x] Shared black-box runner result for Node: `PASS worker=github-node protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
+- [x] Shared black-box runner result for Python: `PASS worker=compatibility-python protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
 
 ## Phase Gates
 
@@ -110,4 +113,4 @@
 
 ## Exact Next Task
 
-Execute Phase 0 Task 3: write language-local failing protocol tests, then implement dependency-light Node and Python hello workers and run the same black-box contract suite against all three languages.
+Execute Phase 0 Task 4: write failing secret-value, credentialed-proxy, private-key, and forbidden-runtime-path scanner tests; implement redacted findings; then run the complete Phase 0 gate.

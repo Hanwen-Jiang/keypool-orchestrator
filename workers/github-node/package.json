@@ -1,0 +1,14 @@
+{
+  "name": "@keypool-orchestrator/github-node-worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Node capability worker for Keypool Orchestrator",
+  "type": "commonjs",
+  "main": "src/worker.js",
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

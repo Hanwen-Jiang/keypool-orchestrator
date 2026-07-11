@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from typing import Any
+
+
+PROTOCOL = "keypool.worker/v1"
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+
+class WorkerProcess:
+    def __init__(self) -> None:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(PACKAGE_ROOT / "src")
+        self.process = subprocess.Popen(
+            [sys.executable, "-m", "keypool_compat.worker"],
+            cwd=PACKAGE_ROOT,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        self.messages: queue.Queue[dict[str, Any] | BaseException | None] = queue.Queue()
+        self.reader = threading.Thread(target=self._read_stdout, daemon=True)
+        self.reader.start()
+
+    def _read_stdout(self) -> None:
+        assert self.process.stdout is not None
+        try:
+            for line in self.process.stdout:
+                if line.strip():
+                    self.messages.put(json.loads(line))
+        except BaseException as exc:  # pragma: no cover - surfaced by next_message
+            self.messages.put(exc)
+        finally:
+            self.messages.put(None)
+
+    def send(self, message: dict[str, Any]) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
+        self.process.stdin.flush()
+
+    def next_message(self) -> dict[str, Any]:
+        try:
+            item = self.messages.get(timeout=1.5)
+        except queue.Empty as exc:
+            raise AssertionError("timed out waiting for worker message") from exc
+        if isinstance(item, BaseException):
+            raise AssertionError(f"worker output reader failed: {item}") from item
+        if item is None:
+            stderr = self.process.stderr.read() if self.process.stderr is not None else ""
+            raise AssertionError(
+                f"worker exited before message: code={self.process.poll()} stderr={stderr}"
+            )
+        return item
+
+    def stop(self) -> str:
+        assert self.process.stdin is not None
+        self.process.stdin.close()
+        code = self.process.wait(timeout=2)
+        stderr = self.process.stderr.read() if self.process.stderr is not None else ""
+        self.reader.join(timeout=2)
+        self._close_output_pipes()
+        if code != 0:
+            raise AssertionError(f"worker exit={code} stderr={stderr}")
+        return stderr
+
+    def terminate(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=2)
+        if self.process.stdin is not None and not self.process.stdin.closed:
+            self.process.stdin.close()
+        self.reader.join(timeout=2)
+        self._close_output_pipes()
+
+    def _close_output_pipes(self) -> None:
+        if self.process.stdout is not None and not self.process.stdout.closed:
+            self.process.stdout.close()
+        if self.process.stderr is not None and not self.process.stderr.closed:
+            self.process.stderr.close()
+
+
+def initialize_request(request_id: int = 1) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "initialize",
+        "params": {
+            "protocolVersions": [PROTOCOL],
+            "controller": {"id": "python-test", "version": "0.1.0"},
+            "maxFrameBytes": 4 * 1024 * 1024,
+        },
+    }
+
+
+def job_request(
+    *, job_id: str, attempt_id: str, delay_ms: int = 0, secret: str = ""
+) -> dict[str, Any]:
+    return {
+        "schemaVersion": "v1",
+        "protocolVersion": PROTOCOL,
+        "jobId": job_id,
+        "attemptId": attempt_id,
+        "taskType": "hello.echo",
+        "deadline": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)),
+        "runDirectory": f"/run/keypool/jobs/{job_id}",
+        "config": {"message": f"visible {secret}", "delayMs": delay_ms},
+        "transientSecrets": {"fixture": secret} if secret else {},
+        "leases": [],
+    }
+
+
+class ProtocolTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.worker = WorkerProcess()
+
+    def tearDown(self) -> None:
+        self.worker.terminate()
+
+    def test_negotiation_execution_order_and_redaction(self) -> None:
+        self.worker.send({"jsonrpc": "2.0", "id": 1, "method": "health", "params": {}})
+        self.assertEqual(self.worker.next_message()["error"]["code"], -32002)
+        self.worker.send(initialize_request(2))
+        initialized = self.worker.next_message()["result"]
+        self.assertEqual(initialized["protocolVersion"], PROTOCOL)
+        self.assertEqual(initialized["manifest"]["workerId"], "compatibility-python")
+
+        self.worker.send({"jsonrpc": "2.0", "id": 3, "method": "health", "params": {}})
+        self.assertEqual(self.worker.next_message()["result"]["status"], "healthy")
+        self.worker.send(
+            {"jsonrpc": "2.0", "id": 4, "method": "capabilities", "params": {}}
+        )
+        self.assertEqual(
+            self.worker.next_message()["result"]["capabilities"][0]["name"], "hello.echo"
+        )
+
+        secret = "CONTRACT_PYTHON_SECRET_VALUE"
+        self.worker.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "execute",
+                "params": job_request(
+                    job_id="job-python-001", attempt_id="attempt-python-001", secret=secret
+                ),
+            }
+        )
+        ack = self.worker.next_message()
+        event = self.worker.next_message()
+        result = self.worker.next_message()
+        self.assertEqual(ack["id"], 5)
+        self.assertTrue(ack["result"]["accepted"])
+        self.assertEqual(event["method"], "event")
+        self.assertEqual(event["params"]["sequence"], 1)
+        self.assertEqual(result["method"], "result")
+        self.assertEqual(result["params"]["status"], "succeeded")
+        self.assertEqual(result["params"]["outputs"][0]["message"], "visible [REDACTED]")
+        self.assertNotIn(secret, json.dumps([event, result]))
+
+        stderr = self.worker.stop()
+        self.assertNotIn(secret, stderr)
+
+    def test_cancel_while_execution_is_active(self) -> None:
+        self.worker.send(initialize_request())
+        self.worker.next_message()
+        self.worker.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "execute",
+                "params": job_request(
+                    job_id="job-python-cancel",
+                    attempt_id="attempt-python-cancel",
+                    delay_ms=500,
+                ),
+            }
+        )
+        self.assertTrue(self.worker.next_message()["result"]["accepted"])
+        self.assertEqual(self.worker.next_message()["method"], "event")
+        self.worker.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "cancel",
+                "params": {
+                    "attemptId": "attempt-python-cancel",
+                    "reason": "fixture cancellation",
+                },
+            }
+        )
+        cancel = self.worker.next_message()
+        result = self.worker.next_message()
+        self.assertEqual(cancel["id"], 3)
+        self.assertTrue(cancel["result"]["accepted"])
+        self.assertEqual(result["method"], "result")
+        self.assertEqual(result["params"]["status"], "cancelled")
+        self.worker.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()
