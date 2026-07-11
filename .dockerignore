@@ -6,7 +6,7 @@
 !.env.example
 *.pem
 *.key
-secrets
+secrets/**
 data
 run
 artifacts

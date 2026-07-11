@@ -113,6 +113,8 @@ var contentRules = []contentRule{
 	},
 }
 
+var sourceExpressionPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+
 var dependencyDirectories = map[string]struct{}{
 	".git":          {},
 	".mypy_cache":   {},
@@ -244,12 +246,19 @@ func scanFile(filePath, relativePath string, ignoreRules []ignoreRule) ([]Findin
 			return findings, nil
 		}
 		for _, rule := range contentRules {
-			matches := rule.pattern.FindStringSubmatch(line)
-			if matches == nil {
+			indexes := rule.pattern.FindStringSubmatchIndex(line)
+			if indexes == nil {
 				continue
 			}
-			if rule.valueGroup > 0 && rule.valueGroup < len(matches) && inertValue(matches[rule.valueGroup]) {
-				continue
+			if rule.valueGroup > 0 {
+				groupOffset := rule.valueGroup * 2
+				if groupOffset+1 < len(indexes) && indexes[groupOffset] >= 0 {
+					valueStart := indexes[groupOffset]
+					value := line[valueStart:indexes[groupOffset+1]]
+					if inertValue(value) || inertSourceExpression(relativePath, line, valueStart, value) {
+						continue
+					}
+				}
 			}
 			finding := Finding{Path: relativePath, Line: lineNumber, RuleID: rule.id}
 			if !ignored(finding, ignoreRules) {
@@ -296,7 +305,22 @@ func inertValue(value string) bool {
 	if strings.Contains(lower, "example") || strings.Contains(lower, "fixture") || strings.Contains(lower, "[redacted]") {
 		return true
 	}
+	if lower == "docker-secret" || lower == "/run/secrets" {
+		return true
+	}
 	return strings.HasPrefix(value, "CONTRACT_") && strings.HasSuffix(value, "_VALUE")
+}
+
+func inertSourceExpression(relativePath, line string, valueStart int, value string) bool {
+	switch strings.ToLower(filepath.Ext(relativePath)) {
+	case ".cjs", ".go", ".java", ".js", ".jsx", ".kt", ".mjs", ".php", ".py", ".rb", ".rs", ".swift", ".ts", ".tsx":
+	default:
+		return false
+	}
+	if valueStart > 0 && strings.ContainsRune("\"'`", rune(line[valueStart-1])) {
+		return false
+	}
+	return sourceExpressionPattern.MatchString(value)
 }
 
 func withinRoot(root, target string) bool {

@@ -49,6 +49,37 @@ func TestScanAllowsInertSecretReferences(t *testing.T) {
 	}
 }
 
+func TestScanAllowsSourceExpressionsButRejectsQuotedSecretLiterals(t *testing.T) {
+	root := t.TempDir()
+	safeSource := `package fixture
+
+const SchemeDockerSecret = "docker-secret"
+const defaultDockerSecretsDirectory = "/run/secrets"
+
+func configure(options resolverOptions, resolvedValue string) {
+	dockerSecretsDirectory := options.DockerSecretsDirectory
+	maxSecretBytes := options.MaxSecretBytes
+	config := map[string]any{"adminKeyRef": resolvedValue}
+	_, _, _ = dockerSecretsDirectory, maxSecretBytes, config
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "safe.go"), []byte(safeSource), 0o600); err != nil {
+		t.Fatalf("write safe source fixture: %v", err)
+	}
+	unsafeSource := "package fixture\n\nvar apiToken = \"DETECTION_SENTINEL_SOURCE_TOKEN_1234567890\"\n"
+	if err := os.WriteFile(filepath.Join(root, "unsafe.go"), []byte(unsafeSource), 0o600); err != nil {
+		t.Fatalf("write unsafe source fixture: %v", err)
+	}
+
+	findings, err := Scan(root, ScanOptions{UseIgnoreFile: false})
+	if err != nil {
+		t.Fatalf("scan source fixtures: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Path != "unsafe.go" || findings[0].RuleID != "assignment-secret" {
+		t.Fatalf("source-expression findings=%#v", findings)
+	}
+}
+
 func TestScanRepositoryHasNoUnignoredFindings(t *testing.T) {
 	findings, err := Scan(repositoryRoot(t), ScanOptions{UseIgnoreFile: true})
 	if err != nil {
@@ -56,6 +87,25 @@ func TestScanRepositoryHasNoUnignoredFindings(t *testing.T) {
 	}
 	if len(findings) != 0 {
 		t.Fatalf("repository produced findings: %#v", findings)
+	}
+}
+
+func TestRootSecretIgnoreDoesNotHideSecuritySourcePackage(t *testing.T) {
+	root := repositoryRoot(t)
+	gitIgnore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read .gitignore: %v", err)
+	}
+	if !hasIgnoreLine(gitIgnore, "/secrets/") || hasIgnoreLine(gitIgnore, "secrets/") {
+		t.Fatal("Git secret directory ignore must be anchored to the repository root")
+	}
+
+	dockerIgnore, err := os.ReadFile(filepath.Join(root, ".dockerignore"))
+	if err != nil {
+		t.Fatalf("read .dockerignore: %v", err)
+	}
+	if !hasIgnoreLine(dockerIgnore, "secrets/**") || hasIgnoreLine(dockerIgnore, "secrets") {
+		t.Fatal("Docker secret directory ignore must target only the repository root path")
 	}
 }
 
@@ -110,6 +160,15 @@ func repositoryRoot(t *testing.T) string {
 func hasRule(findings []Finding, ruleID string) bool {
 	for _, finding := range findings {
 		if finding.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+func hasIgnoreLine(content []byte, target string) bool {
+	for _, line := range strings.Split(string(content), "\n") {
+		if strings.TrimSpace(line) == target {
 			return true
 		}
 	}

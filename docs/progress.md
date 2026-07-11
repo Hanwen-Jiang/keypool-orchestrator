@@ -13,6 +13,8 @@
 - Node retains Playwright/GitHub browser behavior. Python retains `curl_cffi`, PIL/image, IMAP, POP, mail correlation, solver, discovery, and panel-family behavior until fixtures prove replacement parity.
 - The first vertical slice is fixture-backed `mail-register -> UpstreamCredential -> local sink outbox`; `gh-session` then joins the same pipeline.
 - SQLite uses a pure-Go driver to avoid a CGO runtime requirement.
+- Persistent configuration accepts only secret references; `file://` values require owner-only regular files, Docker secret names cannot traverse their configured directory, and resolved buffers are never passed to the profile repository.
+- Profile revisions use canonical JSON plus deterministic content hashes. Configuration migrations are forward-only, operate on copies, and must produce identical canonical output when replayed twice.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
@@ -41,6 +43,8 @@
 - [x] Fresh Phase 0 verification: `make fmt schema test-contract secret-scan`, `make lint test`, and `go test ./... -race -count=1` all pass.
 - [x] Phase 1 Task 5 persistence gate: the embedded initial migration creates all 14 required SQLite tables with foreign keys, JSON/state checks, immutable profile triggers, deterministic uniqueness constraints, active-lease/current-installation partial indexes, and migration checksum enforcement.
 - [x] Fresh Task 5 verification: `go test ./internal/database -race -count=10`, `go test ./... -race -count=1`, `make fmt lint test`, and `go run ./cmd/secretscan --path .` all pass; Node and Python worker suites remain at 2 passed each and the scanner reports `PASS secret-scan findings=0`.
+- [x] Phase 1 Task 6 profile/secret gate: `env://`, permission-checked `file://`, injectable `keyring://`, and traversal-safe `docker-secret://` resolution; dynamic redaction and explicit buffer wiping; plaintext secret-field rejection; immutable deduplicated revisions; movable defaults; exact replay; absent optional preservation; and deterministic forward-only in-memory migrations are covered.
+- [x] Fresh Task 6 verification: `go test ./internal/secrets ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Scanner regression tests still reject quoted hardcoded values while allowing source expressions, and root-only ignore rules no longer hide `internal/secrets` from Git or Docker build context.
 
 ## Phase Gates
 
@@ -62,7 +66,7 @@
 - [ ] Restart resumes nonterminal work without duplicate output delivery.
 - [ ] Concurrent lease tests prevent double assignment.
 - [ ] Outbox retry does not rerun acquisition.
-- [ ] Immutable profile history remains reproducible after the default pointer changes.
+- [x] Immutable profile history remains reproducible after the default pointer changes.
 
 ### Phase 2: guided configuration
 
@@ -117,4 +121,4 @@
 
 ## Exact Next Task
 
-Execute Phase 1 Task 6: write failing tests for typed `env://`, `file://`, `keyring://`, and `docker-secret://` resolution, redaction, secret non-persistence, immutable profile revision creation/replay, movable default pointers, absent optional values, and deterministic in-memory configuration migrations.
+Execute Phase 1 Task 7: write failing transition-table and typed-error tests, deterministic job/delivery idempotency tests, and a 50-goroutine resource-lease exclusivity test before implementing compare-and-swap job transitions, attempts, events, lease heartbeat/release/reclaim, and restart recovery primitives.
