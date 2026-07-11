@@ -39,6 +39,8 @@
 - [x] Shared black-box runner result for Python: `PASS worker=compatibility-python protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
 - [x] Phase 0 Task 4 scanner gate: six synthetic content-rule classes, forbidden runtime paths, symlink escapes, safe secret references, ignore scoping, and the full repository pass; CLI result is `PASS secret-scan findings=0`.
 - [x] Fresh Phase 0 verification: `make fmt schema test-contract secret-scan`, `make lint test`, and `go test ./... -race -count=1` all pass.
+- [x] Phase 1 Task 5 persistence gate: the embedded initial migration creates all 14 required SQLite tables with foreign keys, JSON/state checks, immutable profile triggers, deterministic uniqueness constraints, active-lease/current-installation partial indexes, and migration checksum enforcement.
+- [x] Fresh Task 5 verification: `go test ./internal/database -race -count=10`, `go test ./... -race -count=1`, `make fmt lint test`, and `go run ./cmd/secretscan --path .` all pass; Node and Python worker suites remain at 2 passed each and the scanner reports `PASS secret-scan findings=0`.
 
 ## Phase Gates
 
@@ -115,4 +117,4 @@
 
 ## Exact Next Task
 
-Execute Phase 1 Task 5: write failing SQLite migration, constraint, idempotency, and immutable-profile database tests before adding the initial migration and transaction helpers.
+Execute Phase 1 Task 6: write failing tests for typed `env://`, `file://`, `keyring://`, and `docker-secret://` resolution, redaction, secret non-persistence, immutable profile revision creation/replay, movable default pointers, absent optional values, and deterministic in-memory configuration migrations.
