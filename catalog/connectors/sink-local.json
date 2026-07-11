@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "sink-local",
+  "kind": "sink",
+  "version": "1.0.0",
+  "implementation": { "type": "go" },
+  "capabilities": ["sink.health", "sink.upsert-credential"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["directory"],
+    "properties": {
+      "directory": { "type": "string", "x-keypool-ui": { "label": "Local directory", "help": "Permission-restricted local credential storage directory." } },
+      "encryption_key_ref": { "type": "string", "x-keypool-ui": { "label": "Local encryption key", "help": "Optional local-storage encryption key reference.", "secret": true, "unsetAllowed": true } }
+    }
+  },
+  "secretFields": ["/encryption_key_ref"],
+  "healthCheck": { "taskType": "sink.health", "timeoutMs": 5000 }
+}

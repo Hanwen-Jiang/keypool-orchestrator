@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "v1",
+  "siteId": "fixture-site",
+  "version": "1.0.0",
+  "origins": {
+    "site": "https://fixture-site.invalid",
+    "api": "https://api.fixture-site.invalid"
+  },
+  "panelFamily": "new-api",
+  "registration": {
+    "available": true,
+    "endpoint": { "method": "POST", "path": "/api/user/register" }
+  },
+  "authMethods": ["github-oauth", "password", "email-otp"],
+  "otp": {
+    "required": true,
+    "stage": "register",
+    "addressSourceCapabilities": ["static-pool", "catch-all-domain", "allocation-api"],
+    "messageSourceCapabilities": ["mail-api", "imap", "pop3"],
+    "senderDomains": ["mailer.fixture-site.invalid"],
+    "subjectTerms": ["Fixture verification"]
+  },
+  "challenges": [
+    { "type": "turnstile", "stages": ["send-code"], "required": true, "siteKeySource": "public-settings" }
+  ],
+  "endpoints": {
+    "sendCode": { "method": "POST", "path": "/api/verification" },
+    "createKey": { "method": "POST", "path": "/api/token" }
+  },
+  "keyOptions": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["selected_groups"],
+    "properties": {
+      "selected_groups": { "type": "array", "minItems": 1, "items": { "type": "string" }, "x-keypool-ui": { "label": "Site groups", "help": "Select one or more live-discovered site groups.", "optionSource": "{prefix}.groups" } },
+      "name": { "type": "string", "x-keypool-ui": { "label": "Upstream key name", "help": "Optional adapter-declared key name; unset uses the upstream default.", "unsetAllowed": true } },
+      "group": { "type": "string", "x-keypool-ui": { "label": "Key group", "help": "Optional adapter-declared key group.", "optionSource": "{prefix}.groups", "unsetAllowed": true } },
+      "unlimited": { "type": "boolean", "x-keypool-ui": { "label": "Unlimited quota", "help": "Optional adapter-declared unlimited setting.", "unsetAllowed": true } },
+      "expires_at": { "type": "string", "x-keypool-ui": { "label": "Key expiry", "help": "Optional adapter-declared expiry value.", "unsetAllowed": true } },
+      "quota": { "type": "number", "minimum": 0, "x-keypool-ui": { "label": "Key quota", "help": "Optional adapter-declared quota value.", "unsetAllowed": true } },
+      "models": { "type": "array", "items": { "type": "string" }, "x-keypool-ui": { "label": "Allowed models", "help": "Optional adapter-declared model limit.", "optionSource": "{prefix}.models", "unsetAllowed": true } }
+    }
+  },
+  "probes": {
+    "groups": true,
+    "models": true,
+    "balance": true,
+    "keyHealth": true
+  },
+  "evidence": [
+    { "source": "generated-artifact", "reference": "catalog/sites/fixture-site.json" }
+  ]
+}

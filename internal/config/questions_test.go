@@ -1,0 +1,209 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
+	connectorSources := []struct {
+		file   string
+		prefix string
+	}{
+		{file: "profile-core.json", prefix: ""},
+		{file: "llm.json", prefix: "llm"},
+		{file: "mail-address-allocation-api.json", prefix: "mail.address"},
+		{file: "mail-message-api.json", prefix: "mail.message"},
+		{file: "proxy.json", prefix: "proxy"},
+		{file: "solver.json", prefix: "solver"},
+		{file: "sink-local.json", prefix: "sinks.local"},
+		{file: "sink-sub2api.json", prefix: "sinks.panel_a"},
+		{file: "sink-sub2api.json", prefix: "sinks.panel_b"},
+		{file: "sink-custom.json", prefix: "sinks.custom"},
+	}
+	contributions := make([]Contribution, 0, len(connectorSources)+1)
+	for _, source := range connectorSources {
+		manifest := readCatalogDocument(t, "connectors", source.file)
+		contribution, err := ContributionFromConnector(source.prefix, manifest)
+		if err != nil {
+			t.Fatalf("connector contribution %s: %v", source.file, err)
+		}
+		contributions = append(contributions, contribution)
+	}
+	siteContribution, err := ContributionFromSite(
+		"sites.fixture",
+		readCatalogDocument(t, "sites", "fixture-site.json"),
+	)
+	if err != nil {
+		t.Fatalf("site contribution: %v", err)
+	}
+	contributions = append(contributions, siteContribution)
+
+	questions, err := GenerateQuestions(contributions)
+	if err != nil {
+		t.Fatalf("generate questions: %v", err)
+	}
+	byID := make(map[string]Question, len(questions))
+	for _, question := range questions {
+		if _, duplicate := byID[question.ID]; duplicate {
+			t.Fatalf("duplicate question ID %q", question.ID)
+		}
+		byID[question.ID] = question
+	}
+	for _, id := range []string{
+		"protocol",
+		"sites.selected",
+		"sinks.selected",
+		"naming.key_template",
+		"llm.protocol",
+		"llm.base_url",
+		"llm.model",
+		"llm.headers",
+		"llm.timeout_ms",
+		"llm.api_key_ref",
+		"mail.address.source",
+		"mail.address.allocation_url",
+		"mail.address.request_method",
+		"mail.address.response_address_path",
+		"mail.address.allowed_domains",
+		"mail.address.retrieval_provider_ids",
+		"mail.message.source",
+		"mail.message.base_url",
+		"mail.message.auth_ref",
+		"mail.message.request.list_path",
+		"mail.message.request.detail_path",
+		"mail.message.pagination.cursor_request_field",
+		"mail.message.pagination.next_cursor_path",
+		"mail.message.poll.interval_ms",
+		"mail.message.poll.timeout_ms",
+		"mail.message.fields.message_id",
+		"mail.message.fields.sender",
+		"mail.message.fields.subject",
+		"mail.message.fields.body_text",
+		"mail.message.fields.body_html",
+		"mail.message.fields.received_at",
+		"mail.message.otp.pattern",
+		"mail.message.snapshot.enabled",
+		"mail.message.claim.enabled",
+		"mail.message.claim.ttl_seconds",
+		"mail.message.resend.enabled",
+		"mail.message.resend.after_seconds",
+		"mail.message.resend.max_attempts",
+		"mail.message.stale.min_received_at",
+		"mail.message.stale.reject_reused_message_ids",
+		"proxy.lease_endpoint",
+		"proxy.release_endpoint",
+		"proxy.tags",
+		"proxy.capacity",
+		"solver.provider",
+		"solver.token_ref",
+		"solver.capabilities",
+		"solver.create_endpoint",
+		"solver.poll_endpoint",
+		"solver.cancel_endpoint",
+		"solver.proxy_policy",
+		"sites.fixture.selected_groups",
+		"sites.fixture.name",
+		"sites.fixture.group",
+		"sites.fixture.unlimited",
+		"sites.fixture.expires_at",
+		"sites.fixture.quota",
+		"sites.fixture.models",
+		"sinks.local.directory",
+		"sinks.local.encryption_key_ref",
+		"sinks.panel_a.base_url",
+		"sinks.panel_a.admin_key_ref",
+		"sinks.panel_a.upload_mode",
+		"sinks.panel_a.name_template",
+		"sinks.panel_a.destination_group",
+		"sinks.panel_a.concurrency",
+		"sinks.panel_a.priority",
+		"sinks.panel_a.rate",
+		"sinks.panel_a.load_factor",
+		"sinks.panel_a.proxy_policy",
+		"sinks.panel_a.model_mapping",
+		"sinks.panel_a.schedulable",
+		"sinks.panel_b.destination_group",
+		"sinks.custom.endpoint",
+		"sinks.custom.auth_ref",
+		"sinks.custom.mapping",
+		"triggers.mode",
+		"triggers.random_window.min_seconds",
+		"triggers.random_window.max_seconds",
+		"triggers.random_window.quiet_start",
+		"triggers.random_window.quiet_end",
+		"triggers.random_window.concurrency",
+		"triggers.api.enabled",
+		"triggers.pool_demand.sink_id",
+		"triggers.pool_demand.minimum_usable",
+		"github_stock.enabled",
+		"github_stock.target",
+		"github_stock.trigger_mode",
+	} {
+		if _, ok := byID[id]; !ok {
+			t.Errorf("approved wizard question %q was not generated", id)
+		}
+	}
+
+	secret := byID["llm.api_key_ref"]
+	if !secret.Secret || !secret.UnsetAllowed || secret.Required {
+		t.Fatalf("optional LLM secret metadata=%#v", secret)
+	}
+	groups := byID["sinks.panel_a.destination_group"]
+	if groups.OptionSource != "sinks.panel_a.groups" || groups.Label == "" || groups.Help == "" {
+		t.Fatalf("panel group metadata=%#v", groups)
+	}
+	selectedSites := byID["sites.selected"]
+	if selectedSites.OptionSource != "registry.sites" || !selectedSites.Multiple {
+		t.Fatalf("site selection metadata=%#v", selectedSites)
+	}
+	capabilities := byID["solver.capabilities"]
+	if !capabilities.Multiple || len(capabilities.Options) != 7 {
+		t.Fatalf("solver capability metadata=%#v", capabilities)
+	}
+}
+
+func TestConnectorSecretFieldsSupportExistingCamelCaseSchema(t *testing.T) {
+	path := filepath.Join("..", "..", "contracts", "examples", "v1", "valid", "connector-manifest.json")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read existing connector example: %v", err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		t.Fatalf("decode existing connector example: %v", err)
+	}
+	contribution, err := ContributionFromConnector("fixture", manifest)
+	if err != nil {
+		t.Fatalf("load existing connector contribution: %v", err)
+	}
+	questions, err := GenerateQuestions([]Contribution{contribution})
+	if err != nil {
+		t.Fatalf("generate existing connector questions: %v", err)
+	}
+	for _, question := range questions {
+		if question.ID == "fixture.encryptionKeyRef" {
+			if !question.Secret {
+				t.Fatalf("manifest secretFields did not mark question secret: %#v", question)
+			}
+			return
+		}
+	}
+	t.Fatalf("camelCase secret question was not generated: %#v", questions)
+}
+
+func readCatalogDocument(t *testing.T, group, name string) map[string]any {
+	t.Helper()
+	path := filepath.Join("..", "..", "catalog", group, name)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read catalog %s: %v", path, err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(content, &document); err != nil {
+		t.Fatalf("decode catalog %s: %v", path, err)
+	}
+	return document
+}

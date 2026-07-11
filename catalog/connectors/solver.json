@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "solver-documented-api",
+  "kind": "solver",
+  "version": "1.0.0",
+  "implementation": { "type": "http", "endpoint": "https://solver.invalid" },
+  "capabilities": ["solver.create", "solver.poll", "solver.cancel"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["provider", "capabilities", "create_endpoint", "poll_endpoint", "cancel_endpoint", "proxy_policy"],
+    "properties": {
+      "provider": { "type": "string", "enum": ["2captcha", "capsolver", "yescaptcha", "custom"], "x-keypool-ui": { "label": "Solver provider", "help": "Select a fixture-verified built-in candidate or documented custom provider." } },
+      "token_ref": { "type": "string", "x-keypool-ui": { "label": "Solver token", "help": "Optional solver token secret reference.", "secret": true, "unsetAllowed": true } },
+      "capabilities": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string", "enum": ["turnstile", "hcaptcha", "funcaptcha", "tencent", "gocaptcha", "coordinates", "slide"] },
+        "x-keypool-ui": { "label": "Solver capabilities", "help": "Enable only challenge types verified by sanitized fixtures." }
+      },
+      "create_endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Solver create endpoint", "help": "Documented task creation endpoint." } },
+      "poll_endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Solver poll endpoint", "help": "Documented task polling endpoint." } },
+      "cancel_endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Solver cancel endpoint", "help": "Documented task cancellation endpoint." } },
+      "proxy_policy": { "type": "string", "enum": ["providerless", "required", "optional"], "x-keypool-ui": { "label": "Solver proxy policy", "help": "Declare whether the solver task uses the leased browser proxy." } }
+    }
+  },
+  "secretFields": ["/token_ref"],
+  "healthCheck": { "taskType": "solver.health", "timeoutMs": 5000 }
+}

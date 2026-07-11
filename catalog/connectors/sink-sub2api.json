@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "sink-sub2api",
+  "kind": "sink",
+  "version": "1.0.0",
+  "implementation": { "type": "http", "endpoint": "https://panel.invalid" },
+  "capabilities": ["sink.health", "sink.discover-options", "sink.lookup-idempotency", "sink.upsert-credential"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["base_url", "admin_key_ref", "upload_mode", "name_template", "destination_group"],
+    "properties": {
+      "base_url": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Panel address", "help": "Sub2API panel base address." } },
+      "admin_key_ref": { "type": "string", "x-keypool-ui": { "label": "Panel admin key", "help": "Owner-managed panel admin-key secret reference.", "secret": true } },
+      "upload_mode": { "type": "string", "enum": ["openai", "claude", "gemini", "custom"], "x-keypool-ui": { "label": "Upload mode", "help": "Adapter-declared panel upload mode." } },
+      "name_template": { "type": "string", "x-keypool-ui": { "label": "Panel name template", "help": "Credential name template for this panel." } },
+      "destination_group": { "type": "string", "x-keypool-ui": { "label": "Destination group", "help": "Live-discovered destination group name and ID.", "optionSource": "{prefix}.groups" } },
+      "concurrency": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Panel concurrency", "help": "Optional account concurrency override.", "unsetAllowed": true } },
+      "priority": { "type": "integer", "x-keypool-ui": { "label": "Panel priority", "help": "Optional account priority override.", "unsetAllowed": true } },
+      "rate": { "type": "number", "minimum": 0, "x-keypool-ui": { "label": "Panel rate", "help": "Optional account rate override.", "unsetAllowed": true } },
+      "load_factor": { "type": "number", "minimum": 0, "x-keypool-ui": { "label": "Panel load factor", "help": "Optional account load factor override.", "unsetAllowed": true } },
+      "proxy_policy": { "type": "string", "enum": ["none", "inherit", "required"], "x-keypool-ui": { "label": "Panel proxy policy", "help": "Optional account proxy policy.", "unsetAllowed": true } },
+      "model_mapping": { "type": "object", "x-keypool-ui": { "label": "Panel model mapping", "help": "Optional model-name mapping for this destination.", "unsetAllowed": true } },
+      "schedulable": { "type": "boolean", "x-keypool-ui": { "label": "Panel schedulability", "help": "Optional account schedulability override.", "unsetAllowed": true } }
+    }
+  },
+  "secretFields": ["/admin_key_ref"],
+  "healthCheck": { "taskType": "sink.health", "timeoutMs": 5000 }
+}

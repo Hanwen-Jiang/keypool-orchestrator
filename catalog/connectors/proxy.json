@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "proxy-lease-provider",
+  "kind": "proxy",
+  "version": "1.0.0",
+  "implementation": { "type": "http", "endpoint": "https://proxy.invalid" },
+  "capabilities": ["proxy.lease", "proxy.release", "proxy.health"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["lease_endpoint", "release_endpoint"],
+    "properties": {
+      "lease_endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Proxy lease endpoint", "help": "Endpoint that leases an existing proxy URL." } },
+      "release_endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Proxy release endpoint", "help": "Endpoint that releases a leased proxy URL." } },
+      "tags": { "type": "array", "items": { "type": "string" }, "x-keypool-ui": { "label": "Proxy tags", "help": "Optional provider tags used during lease selection.", "unsetAllowed": true } },
+      "capacity": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Proxy capacity", "help": "Optional declared concurrent lease capacity.", "unsetAllowed": true } }
+    }
+  },
+  "secretFields": [],
+  "healthCheck": { "taskType": "proxy.health", "timeoutMs": 5000 }
+}

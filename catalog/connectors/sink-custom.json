@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "sink-custom-http",
+  "kind": "sink",
+  "version": "1.0.0",
+  "implementation": { "type": "http", "endpoint": "https://custom-sink.invalid" },
+  "capabilities": ["sink.health", "sink.upsert-credential"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["endpoint", "mapping"],
+    "properties": {
+      "endpoint": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Custom sink endpoint", "help": "Documented custom sink endpoint." } },
+      "auth_ref": { "type": "string", "x-keypool-ui": { "label": "Custom sink credential", "help": "Optional custom sink authentication reference.", "secret": true, "unsetAllowed": true } },
+      "mapping": { "type": "object", "x-keypool-ui": { "label": "Custom sink mapping", "help": "Declarative credential-to-request mapping." } }
+    }
+  },
+  "secretFields": ["/auth_ref"],
+  "healthCheck": { "taskType": "sink.health", "timeoutMs": 5000 }
+}

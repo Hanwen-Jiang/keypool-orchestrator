@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "llm-embedded",
+  "kind": "llm",
+  "version": "1.0.0",
+  "implementation": { "type": "http", "endpoint": "https://llm.invalid/v1" },
+  "capabilities": ["llm.complete"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "protocol": { "type": "string", "enum": ["openai-compatible", "anthropic", "gemini", "custom-http"], "x-keypool-ui": { "label": "LLM protocol", "help": "Optional embedded LLM protocol.", "unsetAllowed": true } },
+      "base_url": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "LLM base URL", "help": "Optional embedded LLM API base URL.", "unsetAllowed": true } },
+      "model": { "type": "string", "x-keypool-ui": { "label": "LLM model", "help": "Optional embedded LLM model identifier.", "unsetAllowed": true } },
+      "headers": { "type": "object", "x-keypool-ui": { "label": "LLM headers", "help": "Optional non-secret custom HTTP headers.", "unsetAllowed": true } },
+      "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 300000, "x-keypool-ui": { "label": "LLM timeout", "help": "Optional embedded LLM timeout in milliseconds.", "unsetAllowed": true } },
+      "api_key_ref": { "type": "string", "x-keypool-ui": { "label": "LLM API key", "help": "Optional secret reference for the embedded LLM.", "secret": true, "unsetAllowed": true } }
+    }
+  },
+  "secretFields": ["/api_key_ref"],
+  "healthCheck": { "taskType": "llm.health", "timeoutMs": 5000 }
+}

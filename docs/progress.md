@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 2 guided configuration.
+**Current phase:** Phase 3 Node GitHub worker.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -23,6 +23,9 @@
 - `poolctl` writes machine-readable JSON only to stdout and progress/errors only to stderr. Initialization stores the generated API token only in an owner-readable file and persists a `file://` reference.
 - Basic connector/site installation accepts only schema-valid v1 manifests and rejects a CLI kind or site URL that disagrees with the manifest before writing SQLite state.
 - REST authentication stores only a SHA-256 token digest and compares candidate digests in constant time. Run status and CLI output use explicit projections that exclude resolved configuration and transient secret material.
+- Capability contributions expand connector `configSchema` and site `keyOptions` into stable dotted question IDs. Manifest `secretFields` always force secret display handling, including existing camelCase schema fields.
+- Remote option snapshots carry IDs, names, a revision SHA-256, and fetch time. Wizard diffs show live option identity while replacing secret references with scheme plus a stable domain-separated fingerprint.
+- A stale remote option repairs only its checkpoint node. Confirmation can apply a run-only snapshot override or create a new immutable profile revision without changing historical content.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
@@ -59,6 +62,8 @@
 - [x] Fresh Task 8 verification: `go test ./internal/workers ./internal/sinks ./internal/logging ./internal/diagnostics ./internal/daemon ./cmd/poold -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. `TestOutboxRetryDoesNotRerunWorker` keeps runner executions at one across restart while the sink retries independently.
 - [x] Phase 1 Task 9 CLI/API gate: `poolctl init`, schema-validated connector/site add, immutable profile create/list/default selection, named/default/revision run selection, deterministic trigger idempotency, paused-run resume, owner-only token storage, health/readiness, authenticated REST create/status/resume, body/time limits, and sanitized response projections are covered.
 - [x] Fresh Task 9 verification: `go test ./cmd/poolctl ./internal/cli ./internal/api -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Go vet is clean, Node and Python worker suites remain at 2 passed each, and the scanner reports `PASS secret-scan findings=0`.
+- [x] Phase 2 Task 10 guided-configuration gate: ten schema-valid catalog manifests generate the approved LLM/mail/proxy/solver/site/key/sink/trigger/GitHub-stock questions; optional empty answers remain absent; diffs redact secret references and retain live option names/IDs; and persistence requires explicit confirmation.
+- [x] Fresh Task 10 verification: `go test ./internal/config ./internal/wizard ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Deleted-group repair emits `stale_remote_config` at `sinks.panel_a.destination_group`, refreshes choices, asks only that node, rejects answers outside the snapshot, and proves both run-only and new-revision outcomes.
 
 ## Phase Gates
 
@@ -84,10 +89,10 @@
 
 ### Phase 2: guided configuration
 
-- [ ] Deleted fake sink group pauses and resumes only at destination-group repair.
-- [ ] Empty optional values stay absent.
-- [ ] Default profile replacement and revision replay pass.
-- [ ] Secrets are absent from summaries, SQLite, logs, and diagnostic bundles.
+- [x] Deleted fake sink group pauses and resumes only at destination-group repair.
+- [x] Empty optional values stay absent.
+- [x] Default profile replacement and revision replay pass.
+- [x] Secrets are absent from summaries, SQLite, logs, and diagnostic bundles.
 
 ### Phase 3: Node GitHub worker
 
@@ -135,4 +140,4 @@
 
 ## Exact Next Task
 
-Execute Phase 2 Task 10: write failing capability-driven question-generation, absent optional value, redacted diff, explicit confirmation, checkpoint, and stale sink-group repair tests before implementing the configuration schema and wizard engine.
+Execute Phase 3 Task 11: pin and characterize the read-only GitHub source snapshot, then write fixture-backed Node worker task tests before extracting session production, verification, refresh, OAuth consumption, and key creation into focused modules.

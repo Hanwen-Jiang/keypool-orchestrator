@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "profile-core",
+  "kind": "custom",
+  "version": "1.0.0",
+  "implementation": { "type": "go" },
+  "capabilities": ["profile.configure"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["protocol", "sites", "sinks", "naming", "triggers", "github_stock"],
+    "properties": {
+      "protocol": {
+        "type": "string",
+        "enum": ["gh-session", "mail-register"],
+        "x-keypool-ui": { "label": "Acquisition protocol", "help": "Select the independently triggerable acquisition protocol." }
+      },
+      "sites": {
+        "type": "object",
+        "required": ["selected"],
+        "properties": {
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "x-keypool-ui": { "label": "Sites", "help": "Select one or more installed sites.", "optionSource": "registry.sites" }
+          }
+        }
+      },
+      "sinks": {
+        "type": "object",
+        "required": ["selected"],
+        "properties": {
+          "selected": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" },
+            "x-keypool-ui": { "label": "Sinks", "help": "Select one or more installed credential sinks.", "optionSource": "registry.sinks" }
+          }
+        }
+      },
+      "naming": {
+        "type": "object",
+        "required": ["key_template"],
+        "properties": {
+          "key_template": {
+            "type": "string",
+            "minLength": 1,
+            "x-keypool-ui": { "label": "Key name template", "help": "Configure the validated upstream key naming template." }
+          }
+        }
+      },
+      "triggers": {
+        "type": "object",
+        "required": ["mode", "random_window", "api", "pool_demand"],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["immediate", "random-window", "api", "pool-demand"],
+            "x-keypool-ui": { "label": "Trigger mode", "help": "Choose manual immediate, persistent random-window, API, or pool-demand triggering." }
+          },
+          "random_window": {
+            "type": "object",
+            "required": ["min_seconds", "max_seconds", "concurrency"],
+            "properties": {
+              "min_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Minimum delay", "help": "Minimum persistent random-window delay in seconds." } },
+              "max_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Maximum delay", "help": "Maximum persistent random-window delay in seconds." } },
+              "quiet_start": { "type": "string", "x-keypool-ui": { "label": "Quiet-hours start", "help": "Optional local quiet-hours start.", "unsetAllowed": true } },
+              "quiet_end": { "type": "string", "x-keypool-ui": { "label": "Quiet-hours end", "help": "Optional local quiet-hours end.", "unsetAllowed": true } },
+              "concurrency": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Trigger concurrency", "help": "Maximum concurrent runs for this trigger." } }
+            }
+          },
+          "api": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": {
+              "enabled": { "type": "boolean", "x-keypool-ui": { "label": "Dynamic API trigger", "help": "Allow authenticated dynamic API triggers." } }
+            }
+          },
+          "pool_demand": {
+            "type": "object",
+            "required": ["sink_id", "minimum_usable"],
+            "properties": {
+              "sink_id": { "type": "string", "x-keypool-ui": { "label": "Demand sink", "help": "Sink whose usable inventory controls demand.", "optionSource": "registry.sinks" } },
+              "minimum_usable": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Minimum usable stock", "help": "Trigger when usable sink inventory falls below this value." } }
+            }
+          }
+        }
+      },
+      "github_stock": {
+        "type": "object",
+        "required": ["enabled", "target", "trigger_mode"],
+        "properties": {
+          "enabled": { "type": "boolean", "x-keypool-ui": { "label": "GitHub stock policy", "help": "Enable independent GitHub-session production stock control." } },
+          "target": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "GitHub session target", "help": "Desired active GitHub-session stock." } },
+          "trigger_mode": { "type": "string", "enum": ["manual", "random-window", "pool-demand"], "x-keypool-ui": { "label": "GitHub production trigger", "help": "Configure GitHub-session production independently from site acquisition." } }
+        }
+      }
+    }
+  },
+  "secretFields": [],
+  "healthCheck": { "taskType": "profile.health", "timeoutMs": 5000 }
+}
