@@ -1,0 +1,110 @@
+# Execution Ledger
+
+**Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
+**Current phase:** pre-implementation audit and Phase 0 planning.
+**Last updated:** 2026-07-11.
+
+## Decisions
+
+- The source trees remain read-only. Their dirty/ignored state is recorded in `docs/audit/source-inventory.md`.
+- Runtime artifacts and credential values are never copied. Only credential identifiers and source locations are recorded for owner rotation.
+- The Go controller exclusively owns SQLite, immutable profiles, jobs, leases, schedules, normalized credentials, and sink delivery.
+- Worker Protocol v1 is newline-delimited JSON-RPC 2.0 over stdio. Workers receive one job's resolved inputs and transient secrets and emit typed events/results.
+- Node retains Playwright/GitHub browser behavior. Python retains `curl_cffi`, PIL/image, IMAP, POP, mail correlation, solver, discovery, and panel-family behavior until fixtures prove replacement parity.
+- The first vertical slice is fixture-backed `mail-register -> UpstreamCredential -> local sink outbox`; `gh-session` then joins the same pipeline.
+- SQLite uses a pure-Go driver to avoid a CGO runtime requirement.
+- Empty optional configuration fields remain absent rather than receiving invented defaults.
+- Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
+- Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
+- No license is selected without user confirmation.
+
+## Completed Evidence Checks
+
+- [x] Read the goal prompt and approved design specification.
+- [x] Confirmed target repository did not previously exist; initialized a new Git repository on `main`.
+- [x] Captured both source Git states without modifying them.
+- [x] Mapped Node entrypoints, Stage A/Stage B flow, session lifecycle, upload coupling, and stock-trigger behavior.
+- [x] Mapped Python mail, OTP, challenge, panel-family, discovery, scheduler, probe, importer, and excluded gateway/payment behavior.
+- [x] Recorded runtime artifacts that must not migrate.
+- [x] Recorded credential/deployment identifiers and locations without copying values.
+- [x] Ran safe Node baseline: `npm test` -> 214 passed, 0 failed.
+- [x] Ran safe dependency-free Python baseline: 15 passed, 0 failed.
+- [x] Recorded Python dependency baseline: 10 additional tests cannot import because `curl_cffi` is absent from the current interpreter.
+- [x] Recorded local toolchain: Go 1.26.1, Node 26.4.0, Python 3.12.13, SQLite 3.51.0, GNU Make 3.81.
+
+## Phase Gates
+
+### Pre-implementation audit
+
+- [x] Source inventory covers entrypoints, actual flows, reusable tests, coupling, forbidden artifacts, capability matrix, and migration decisions.
+- [x] Master implementation plan has passed placeholder, coverage, and type-consistency review.
+- [ ] Audit and plan commit exists in the new repository.
+
+### Phase 0: repository and contracts
+
+- [ ] Go, Node, and Python hello workers pass one shared protocol contract suite.
+- [ ] All eight v1 JSON Schemas validate examples and reject incompatible fixtures.
+- [ ] Secret and forbidden-runtime-path scan passes on working tree and generated test artifacts.
+- [ ] No source runtime artifact is present.
+
+### Phase 1: control-plane foundation
+
+- [ ] Restart resumes nonterminal work without duplicate output delivery.
+- [ ] Concurrent lease tests prevent double assignment.
+- [ ] Outbox retry does not rerun acquisition.
+- [ ] Immutable profile history remains reproducible after the default pointer changes.
+
+### Phase 2: guided configuration
+
+- [ ] Deleted fake sink group pauses and resumes only at destination-group repair.
+- [ ] Empty optional values stay absent.
+- [ ] Default profile replacement and revision replay pass.
+- [ ] Secrets are absent from summaries, SQLite, logs, and diagnostic bundles.
+
+### Phase 3: Node GitHub worker
+
+- [ ] Fixture-backed session production returns a normalized session resource.
+- [ ] Separate OAuth consumption leases and consumes that session.
+- [ ] Production trigger/stock policy is independent.
+- [ ] Refresh, login-invalid, suspension/quarantine, and duplicate-email tests pass.
+
+### Phase 4: Python compatibility worker
+
+- [ ] API, IMAP, and POP providers pass the same mailbox contract suite.
+- [ ] OTP wrong-site, old-mail, reused-ID, concurrent-claim, resend, and timeout tests pass.
+- [ ] Solver manifests advertise only fixture-verified capabilities.
+- [ ] Each supported panel family has sanitized registration/key fixtures.
+- [ ] Unknown behavior returns `unsupported_capability` or `manual_required`.
+
+### Phase 5: normalization, sinks, and scheduling
+
+- [ ] Both acquisition protocols deliver through the same fake sink/outbox.
+- [ ] Multiple fake Sub2API instances receive distinct mappings from one profile.
+- [ ] Upload retry remains independent from acquisition retry.
+- [ ] Legacy imports are repeatable, deduplicated, read-only, and redacted.
+
+### Phase 6: AI slots and MCP
+
+- [ ] Fixture site yields equivalent verified proposals in Managed-AI and Prompt-Pack modes.
+- [ ] Declarative connectors produce no code adapter.
+- [ ] Custom connector scaffolds only missing methods/tests.
+- [ ] Untrusted evidence cannot inject proposal instructions.
+- [ ] Unverified proposals cannot install; verified installs can roll back.
+
+### Phase 7: distribution and publication readiness
+
+- [ ] Compose configuration starts a healthy controller supervising both workers.
+- [ ] A new user can initialize and create a profile without source edits.
+- [ ] CI covers format, lint, unit/race, contracts, schemas, secret scan, dependencies, and images.
+- [ ] Final working-tree, artifact, build-context, and Git-history scans pass.
+- [ ] License remains an explicit publication decision until the user selects one.
+
+## Current Blockers and Constraints
+
+- Docker CLI is not installed on this machine. Dockerfiles/Compose can be implemented and statically inspected, but the final `docker compose up` gate requires a Docker-capable environment.
+- The source Python interpreter lacks `curl_cffi`. The target project will use an isolated dependency environment/container; the source tree will not be modified to compensate.
+- Project GitHub organization/module publication path and software license are not yet user-approved. Local implementation can proceed without either publication decision.
+
+## Exact Next Task
+
+Commit the audit/plan ledger, then execute Phase 0 Task 1 by writing failing schema/example validation tests before adding schema implementations.
