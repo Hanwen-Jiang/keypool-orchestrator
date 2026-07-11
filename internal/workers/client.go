@@ -16,6 +16,25 @@ import (
 
 type EventHandler func(contracts.JobEvent)
 
+type ExecutionError struct {
+	Accepted bool
+	Err      error
+}
+
+func (executionError *ExecutionError) Error() string {
+	if executionError == nil || executionError.Err == nil {
+		return "worker execution failed"
+	}
+	return executionError.Err.Error()
+}
+
+func (executionError *ExecutionError) Unwrap() error {
+	if executionError == nil {
+		return nil
+	}
+	return executionError.Err
+}
+
 type pendingCall struct {
 	method    string
 	attemptID string
@@ -174,16 +193,16 @@ func (c *Client) Execute(ctx context.Context, request contracts.JobRequest, onEv
 	response, err := c.call(executionContext, MethodExecute, request, request.AttemptID)
 	if err != nil {
 		cleanup()
-		return contracts.JobResult{}, err
+		return contracts.JobResult{}, &ExecutionError{Accepted: false, Err: err}
 	}
 	var ack ExecuteAck
 	if err := json.Unmarshal(response.Result, &ack); err != nil {
 		cleanup()
-		return contracts.JobResult{}, fmt.Errorf("decode execute acknowledgement: %w", err)
+		return contracts.JobResult{}, &ExecutionError{Accepted: false, Err: fmt.Errorf("decode execute acknowledgement: %w", err)}
 	}
 	if !ack.Accepted {
 		cleanup()
-		return contracts.JobResult{}, errors.New("worker rejected execute request")
+		return contracts.JobResult{}, &ExecutionError{Accepted: false, Err: errors.New("worker rejected execute request")}
 	}
 
 	for {
@@ -212,15 +231,15 @@ func (c *Client) Execute(ctx context.Context, request contracts.JobRequest, onEv
 					return result, nil
 				case <-grace.C:
 					cleanup()
-					return contracts.JobResult{}, executionContext.Err()
+					return contracts.JobResult{}, &ExecutionError{Accepted: true, Err: executionContext.Err()}
 				case <-c.done:
 					cleanup()
-					return contracts.JobResult{}, c.clientError()
+					return contracts.JobResult{}, &ExecutionError{Accepted: true, Err: c.clientError()}
 				}
 			}
 		case <-c.done:
 			cleanup()
-			return contracts.JobResult{}, c.clientError()
+			return contracts.JobResult{}, &ExecutionError{Accepted: true, Err: c.clientError()}
 		}
 	}
 }

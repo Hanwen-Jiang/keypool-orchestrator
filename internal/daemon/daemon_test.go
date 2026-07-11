@@ -1,0 +1,290 @@
+package daemon
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+)
+
+var daemonTestTime = time.Date(2026, 7, 11, 18, 0, 0, 0, time.UTC)
+
+func TestRestartResumesNonterminalJob(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("a", 64))
+	attempt, err := jobService.StartAttempt(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("start interrupted attempt: %v", err)
+	}
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StatePreflight)
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StateRunning)
+
+	runner := &fakeRunner{}
+	sink := &daemonSink{}
+	controller := New(databaseHandle, Options{
+		Runner:       runner,
+		SinkResolver: staticSinkResolver{"sink-fixture": sink},
+		Now:          clock.Now,
+		RetryDelay:   time.Minute,
+	})
+	recovery, err := controller.Recover(context.Background())
+	if err != nil {
+		t.Fatalf("recover daemon: %v", err)
+	}
+	if recovery.Jobs.ResetJobs != 1 || recovery.Jobs.InterruptedAttempts != 1 {
+		t.Fatalf("daemon recovery=%#v", recovery)
+	}
+	if err := controller.Resume(context.Background()); err != nil {
+		t.Fatalf("resume daemon jobs: %v", err)
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateSucceeded)
+	if runner.Calls() != 1 || sink.UpsertCalls() != 1 {
+		t.Fatalf("resume calls runner=%d sink=%d", runner.Calls(), sink.UpsertCalls())
+	}
+}
+
+func TestOutboxRetryDoesNotRerunWorker(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("b", 64))
+	runner := &fakeRunner{}
+	sink := &daemonSink{failuresRemaining: 1}
+	options := Options{
+		Runner:              runner,
+		SinkResolver:        staticSinkResolver{"sink-fixture": sink},
+		Now:                 clock.Now,
+		RetryDelay:          time.Minute,
+		MaxDeliveryAttempts: 3,
+	}
+	first := New(databaseHandle, options)
+	if err := first.RunJob(context.Background(), job.ID); !errors.Is(err, sinks.ErrDeliveryFailed) {
+		t.Fatalf("first daemon run error=%v", err)
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateDeliveryPending)
+	if runner.Calls() != 1 {
+		t.Fatalf("worker calls after acquisition=%d want 1", runner.Calls())
+	}
+	assertDaemonTableCount(t, databaseHandle, "credentials", 1)
+	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 1)
+
+	clock.Advance(time.Minute)
+	restarted := New(databaseHandle, options)
+	if _, err := restarted.Recover(context.Background()); err != nil {
+		t.Fatalf("recover restarted daemon: %v", err)
+	}
+	if err := restarted.RunJob(context.Background(), job.ID); err != nil {
+		t.Fatalf("retry outbox after restart: %v", err)
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateSucceeded)
+	if runner.Calls() != 1 {
+		t.Fatalf("outbox retry reran worker: calls=%d", runner.Calls())
+	}
+	if sink.UpsertCalls() != 2 {
+		t.Fatalf("sink upsert calls=%d want 2", sink.UpsertCalls())
+	}
+	assertDaemonTableCount(t, databaseHandle, "credentials", 1)
+	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 1)
+}
+
+func openDaemonTestDatabase(t *testing.T) (*sql.DB, *daemonClock) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "daemon.db")
+	databaseHandle, err := database.Open(context.Background(), path, database.Options{})
+	if err != nil {
+		t.Fatalf("open daemon database: %v", err)
+	}
+	t.Cleanup(func() { _ = databaseHandle.Close() })
+	now := daemonTestTime.Format(time.RFC3339Nano)
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES ('profile-revision-fixture', 'fixture', 'v1', '{}', ?, ?)`,
+		strings.Repeat("f", 64),
+		now,
+	)
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
+		VALUES ('site-fixture', '1.0.0', '{}', ?, ?)`,
+		now,
+		now,
+	)
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
+		VALUES ('sink-fixture', 'sink', '1.0.0', '{}', ?, ?)`,
+		now,
+		now,
+	)
+	return databaseHandle, &daemonClock{current: daemonTestTime}
+}
+
+func createDaemonTestJob(t *testing.T, service *jobs.Service, idempotencyKey string) jobs.Job {
+	t.Helper()
+	job, err := service.CreateJob(context.Background(), jobs.CreateJobInput{
+		IdempotencyKey:    idempotencyKey,
+		Protocol:          "mail-register",
+		JobType:           "acquire",
+		ProfileRevisionID: "profile-revision-fixture",
+		ResolvedConfig:    map[string]any{"protocol": "mail-register"},
+	})
+	if err != nil {
+		t.Fatalf("create daemon fixture job: %v", err)
+	}
+	return job
+}
+
+func transitionDaemonJob(
+	t *testing.T,
+	service *jobs.Service,
+	job jobs.Job,
+	attemptID string,
+	target workflow.State,
+) jobs.Job {
+	t.Helper()
+	updated, _, err := service.Transition(context.Background(), jobs.TransitionInput{
+		JobID:     job.ID,
+		AttemptID: attemptID,
+		Expected:  job.State,
+		Target:    target,
+		Stage:     "fixture." + string(target),
+		Severity:  jobs.EventSeverityInfo,
+		Message:   "fixture transition",
+		Payload:   map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("transition daemon job %s -> %s: %v", job.State, target, err)
+	}
+	return updated
+}
+
+func assertDaemonJobState(t *testing.T, databaseHandle *sql.DB, jobID string, want workflow.State) {
+	t.Helper()
+	var state string
+	if err := databaseHandle.QueryRow("SELECT state FROM jobs WHERE id = ?", jobID).Scan(&state); err != nil {
+		t.Fatalf("query daemon job state: %v", err)
+	}
+	if workflow.State(state) != want {
+		t.Fatalf("daemon job state=%s want %s", state, want)
+	}
+}
+
+func assertDaemonTableCount(t *testing.T, databaseHandle *sql.DB, table string, want int) {
+	t.Helper()
+	var count int
+	if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+		t.Fatalf("count daemon table %s: %v", table, err)
+	}
+	if count != want {
+		t.Fatalf("daemon table %s count=%d want %d", table, count, want)
+	}
+}
+
+func mustDaemonExec(t *testing.T, databaseHandle *sql.DB, query string, args ...any) {
+	t.Helper()
+	if _, err := databaseHandle.Exec(query, args...); err != nil {
+		t.Fatalf("execute daemon fixture: %v", err)
+	}
+}
+
+type daemonClock struct {
+	mutex   sync.Mutex
+	current time.Time
+}
+
+func (clock *daemonClock) Now() time.Time {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	return clock.current
+}
+
+func (clock *daemonClock) Advance(duration time.Duration) {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	clock.current = clock.current.Add(duration)
+}
+
+type fakeRunner struct {
+	mutex sync.Mutex
+	calls int
+}
+
+func (runner *fakeRunner) Run(_ context.Context, job jobs.Job, attempt jobs.Attempt) (AcquisitionResult, error) {
+	runner.mutex.Lock()
+	runner.calls++
+	runner.mutex.Unlock()
+	return AcquisitionResult{
+		Credential: sinks.CredentialRecord{
+			ID:                "credential-" + job.ID,
+			DedupeKey:         strings.Repeat("c", 64),
+			SiteID:            "site-fixture",
+			Protocol:          job.Protocol,
+			Platform:          "openai",
+			APIBaseURL:        "https://api.site.invalid",
+			SecretRef:         "env://EXAMPLE_UPSTREAM_KEY",
+			Payload:           map[string]any{"models": []any{"fixture-model"}},
+			SourceIdentityRef: "identity-fixture",
+		},
+		Deliveries: []sinks.DeliveryInput{{
+			ID:             "delivery-" + job.ID,
+			SinkID:         "sink-fixture",
+			Mapping:        map[string]any{"mode": "openai"},
+			IdempotencyKey: strings.Repeat("d", 64),
+		}},
+	}, nil
+}
+
+func (runner *fakeRunner) Calls() int {
+	runner.mutex.Lock()
+	defer runner.mutex.Unlock()
+	return runner.calls
+}
+
+type staticSinkResolver map[string]sinks.Sink
+
+func (resolver staticSinkResolver) Resolve(sinkID string) (sinks.Sink, error) {
+	sink, exists := resolver[sinkID]
+	if !exists {
+		return nil, errors.New("fixture sink missing")
+	}
+	return sink, nil
+}
+
+type daemonSink struct {
+	mutex             sync.Mutex
+	failuresRemaining int
+	exists            bool
+	upsertCalls       int
+}
+
+func (sink *daemonSink) LookupByIdempotencyKey(_ context.Context, _ string) (bool, error) {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	return sink.exists, nil
+}
+
+func (sink *daemonSink) UpsertCredential(_ context.Context, _ sinks.Delivery) error {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	sink.upsertCalls++
+	if sink.failuresRemaining > 0 {
+		sink.failuresRemaining--
+		return &workflow.TypedError{Category: workflow.ErrorTransientNetwork, Message: "fixture sink unavailable"}
+	}
+	sink.exists = true
+	return nil
+}
+
+func (sink *daemonSink) UpsertCalls() int {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	return sink.upsertCalls
+}

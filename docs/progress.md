@@ -17,6 +17,9 @@
 - Profile revisions use canonical JSON plus deterministic content hashes. Configuration migrations are forward-only, operate on copies, and must produce identical canonical output when replayed twice.
 - Job and attempt state changes use explicit compare-and-swap boundaries. Every job transition records its event in the same SQLite transaction; terminal states are immutable through the service API.
 - One job may have only one active attempt, and one resource may have only one active lease. Restart recovery interrupts active attempts, releases their leases, moves `running` jobs back to `waiting_resource`, and leaves normalization/outbox boundaries and prior events intact.
+- Worker processes may restart only before the `execute` acceptance boundary. An accepted interruption is persisted for recovery rather than replayed in-process; terminal results win over a subsequent process exit.
+- Credential and sink-delivery rows commit atomically. Delivery workers perform remote idempotency lookup before upsert, and delivery retry/recovery never invokes the acquisition runner.
+- Structured logs apply dynamic exact-value redaction before JSON encoding. Diagnostic bundles are permission-restricted whitelist projections containing field paths and hashes rather than configuration values, messages, identities, or sensitive artifact paths/content.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
@@ -49,6 +52,8 @@
 - [x] Fresh Task 6 verification: `go test ./internal/secrets ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Scanner regression tests still reject quoted hardcoded values while allowing source expressions, and root-only ignore rules no longer hide `internal/secrets` from Git or Docker build context.
 - [x] Phase 1 Task 7 workflow/jobs gate: documented state transitions and terminal semantics, six typed error policies, canonical job/delivery idempotency keys, idempotent job creation, transactional transition events, immutable terminal attempts, one active attempt per job, 50-way resource lease exclusion, owner heartbeat/release, expiry reclaim, and idempotent restart recovery are covered.
 - [x] Fresh Task 7 stress verification: `go test ./internal/database ./internal/workflow ./internal/jobs -race -count=20` passes. Separate 10-run concurrent tests produce exactly one job-transition winner and one attempt-start winner; full repository race/lint/worker/scanner gates remain green with `PASS secret-scan findings=0`.
+- [x] Phase 1 Task 8 supervisor/outbox/daemon gate: bounded pre-accept worker restart, accepted-interruption handling, deadline cancellation, protocol preflight, stderr/event/result redaction, artifact containment, atomic credential-plus-delivery enqueue, remote idempotency lookup, independent retry/recovery, structured JSON logging, sanitized diagnostic bundles, and `poold --recover-only` are covered.
+- [x] Fresh Task 8 verification: `go test ./internal/workers ./internal/sinks ./internal/logging ./internal/diagnostics ./internal/daemon ./cmd/poold -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. `TestOutboxRetryDoesNotRerunWorker` keeps runner executions at one across restart while the sink retries independently.
 
 ## Phase Gates
 
@@ -67,9 +72,9 @@
 
 ### Phase 1: control-plane foundation
 
-- [ ] Restart resumes nonterminal work without duplicate output delivery.
+- [x] Restart resumes nonterminal work without duplicate output delivery.
 - [x] Concurrent lease tests prevent double assignment.
-- [ ] Outbox retry does not rerun acquisition.
+- [x] Outbox retry does not rerun acquisition.
 - [x] Immutable profile history remains reproducible after the default pointer changes.
 
 ### Phase 2: guided configuration
@@ -125,4 +130,4 @@
 
 ## Exact Next Task
 
-Execute Phase 1 Task 8: write failing worker crash/cancellation/redaction and transactional outbox tests before implementing process supervision, atomic credential-plus-delivery commit, independent delivery retry, redacted structured logs/diagnostics, and a restarting `poold` daemon that resumes without rerunning completed acquisition.
+Execute Phase 1 Task 9: write failing CLI command-tree and authenticated REST trigger tests before implementing `poolctl` composition, owner-only initialization state, bearer authentication, required trigger idempotency keys, duplicate-run lookup, health, and sanitized run status.

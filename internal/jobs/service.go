@@ -111,6 +111,57 @@ func (service *Service) CreateJob(ctx context.Context, input CreateJobInput) (Jo
 	return stored, nil
 }
 
+func (service *Service) GetJob(ctx context.Context, jobID string) (Job, error) {
+	var job Job
+	if err := scanJob(service.repository.database.QueryRowContext(ctx, `
+		SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
+		       resolved_config_json, created_at, updated_at
+		FROM jobs
+		WHERE id = ?`, jobID), &job); err != nil {
+		return Job{}, fmt.Errorf("get job %q: %w", jobID, err)
+	}
+	return job, nil
+}
+
+func (service *Service) ListNonterminalJobs(ctx context.Context) ([]Job, error) {
+	rows, err := service.repository.database.QueryContext(ctx, `
+		SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
+		       resolved_config_json, created_at, updated_at
+		FROM jobs
+		WHERE state NOT IN ('succeeded', 'failed', 'cancelled')
+		ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list nonterminal jobs: %w", err)
+	}
+	defer rows.Close()
+	var jobs []Job
+	for rows.Next() {
+		var job Job
+		if err := scanJob(rows, &job); err != nil {
+			return nil, fmt.Errorf("scan nonterminal job: %w", err)
+		}
+		jobs = append(jobs, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate nonterminal jobs: %w", err)
+	}
+	return jobs, nil
+}
+
+func (service *Service) LatestAttempt(ctx context.Context, jobID string) (Attempt, error) {
+	var attempt Attempt
+	if err := scanAttempt(service.repository.database.QueryRowContext(ctx, `
+		SELECT id, job_id, attempt_number, state, error_category, error_json,
+		       created_at, started_at, finished_at
+		FROM attempts
+		WHERE job_id = ?
+		ORDER BY attempt_number DESC
+		LIMIT 1`, jobID), &attempt); err != nil {
+		return Attempt{}, fmt.Errorf("get latest attempt for job %q: %w", jobID, err)
+	}
+	return attempt, nil
+}
+
 func (service *Service) StartAttempt(ctx context.Context, jobID string) (Attempt, error) {
 	if strings.TrimSpace(jobID) == "" {
 		return Attempt{}, fmt.Errorf("job ID is required")

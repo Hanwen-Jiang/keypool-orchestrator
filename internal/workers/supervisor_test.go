@@ -1,0 +1,424 @@
+package workers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+)
+
+func TestSupervisorRestartsOnlyBeforeExecuteAcceptance(t *testing.T) {
+	resolvedValue := "fixture-supervisor-sensitive-value"
+	t.Setenv("KEYPOOL_SUPERVISOR_VALUE", resolvedValue)
+	reference, err := secrets.ParseReference("env://KEYPOOL_SUPERVISOR_VALUE")
+	if err != nil {
+		t.Fatalf("parse supervisor reference: %v", err)
+	}
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, stderr io.Writer) error {
+			_, _ = io.WriteString(stderr, "before initialize "+resolvedValue)
+			if _, err := codec.Read(); err != nil {
+				return err
+			}
+			return errors.New("exit before initialize response")
+		},
+		func(codec *Codec, stderr io.Writer) error {
+			_, _ = io.WriteString(stderr, "before accept "+resolvedValue)
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			if _, err := codec.Read(); err != nil {
+				return err
+			}
+			return errors.New("exit before execute acknowledgement")
+		},
+		func(codec *Codec, stderr io.Writer) error {
+			_, _ = io.WriteString(stderr, "after accept "+resolvedValue)
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			execute, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", ID: execute.ID, Result: marshalScript(ExecuteAck{Accepted: true})}); err != nil {
+				return err
+			}
+			event := fixtureEvent()
+			event.Message = "worker saw " + resolvedValue
+			if err := codec.Write(Message{JSONRPC: "2.0", Method: NotificationEvent, Params: marshalScript(event)}); err != nil {
+				return err
+			}
+			return errors.New("exit after execute acceptance")
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{
+		Factory:                factory,
+		Resolver:               secrets.NewResolver(secrets.ResolverOptions{}),
+		MaxPreAcceptRestarts:   5,
+		InitializationTimeout:  time.Second,
+		ProcessShutdownTimeout: 100 * time.Millisecond,
+	})
+	request := supervisorFixtureRequest(t)
+	var events []contracts.JobEvent
+	_, err = supervisor.Dispatch(context.Background(), DispatchInput{
+		Process:          ProcessSpec{Command: "fixture-worker"},
+		Request:          request,
+		SecretReferences: map[string]secrets.Reference{"apiToken": reference},
+	}, func(event contracts.JobEvent) {
+		events = append(events, event)
+	})
+	if !errors.Is(err, ErrWorkerInterrupted) {
+		t.Fatalf("dispatch error=%v want ErrWorkerInterrupted", err)
+	}
+	if factory.StartCount() != 3 {
+		t.Fatalf("worker starts=%d want 3", factory.StartCount())
+	}
+	if strings.Contains(err.Error(), resolvedValue) || !strings.Contains(err.Error(), secrets.RedactedMarker) {
+		t.Fatalf("stderr was not sanitized: %v", err)
+	}
+	if len(events) != 1 || strings.Contains(events[0].Message, resolvedValue) {
+		t.Fatalf("events were not redacted: %#v", events)
+	}
+}
+
+func TestSupervisorBoundsPreAcceptRestarts(t *testing.T) {
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		exitAfterReadingOneFrame,
+		exitAfterReadingOneFrame,
+		exitAfterReadingOneFrame,
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{
+		Factory:               factory,
+		MaxPreAcceptRestarts:  2,
+		InitializationTimeout: time.Second,
+	})
+	_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: supervisorFixtureRequest(t),
+	}, nil)
+	if !errors.Is(err, ErrWorkerUnavailable) {
+		t.Fatalf("bounded restart error=%v", err)
+	}
+	if factory.StartCount() != 3 {
+		t.Fatalf("bounded worker starts=%d want 3", factory.StartCount())
+	}
+}
+
+func TestSupervisorReturnsTerminalResultEvenWhenProcessThenExits(t *testing.T) {
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			execute, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", ID: execute.ID, Result: marshalScript(ExecuteAck{Accepted: true})}); err != nil {
+				return err
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", Method: NotificationResult, Params: marshalScript(fixtureResult())}); err != nil {
+				return err
+			}
+			return errors.New("fixture exit after terminal result")
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
+	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: supervisorFixtureRequest(t),
+	}, nil)
+	if err != nil {
+		t.Fatalf("dispatch terminal result: %v", err)
+	}
+	if result.Status != "succeeded" || factory.StartCount() != 1 {
+		t.Fatalf("terminal result=%#v starts=%d", result, factory.StartCount())
+	}
+}
+
+func TestSupervisorDeadlineCancelsWorker(t *testing.T) {
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			execute, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", ID: execute.ID, Result: marshalScript(ExecuteAck{Accepted: true})}); err != nil {
+				return err
+			}
+			cancel, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if cancel.Method != MethodCancel {
+				return fmt.Errorf("method=%s want cancel", cancel.Method)
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", ID: cancel.ID, Result: marshalScript(CancelResult{Accepted: true})}); err != nil {
+				return err
+			}
+			result := fixtureResult()
+			result.Status = "cancelled"
+			result.Diagnostics.Summary = "fixture cancellation complete"
+			return codec.Write(Message{JSONRPC: "2.0", Method: NotificationResult, Params: marshalScript(result)})
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
+	request := supervisorFixtureRequest(t)
+	request.Deadline = time.Now().Add(30 * time.Millisecond).UTC()
+	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: request,
+	}, nil)
+	if err != nil {
+		t.Fatalf("dispatch deadline cancellation: %v", err)
+	}
+	if result.Status != "cancelled" {
+		t.Fatalf("cancelled result=%#v", result)
+	}
+}
+
+func TestSupervisorRejectsProtocolBeforeExecuteAndUnsafeArtifacts(t *testing.T) {
+	t.Run("protocol", func(t *testing.T) {
+		executeCount := 0
+		factory := &scriptedProcessFactory{scripts: []workerScript{
+			func(codec *Codec, _ io.Writer) error {
+				request, err := codec.Read()
+				if err != nil {
+					return err
+				}
+				result := InitializeResult{ProtocolVersion: "keypool.worker/v2", Manifest: fixtureManifest()}
+				result.Manifest.ProtocolVersions = []string{"keypool.worker/v2"}
+				if err := codec.Write(Message{JSONRPC: "2.0", ID: request.ID, Result: marshalScript(result)}); err != nil {
+					return err
+				}
+				if _, err := codec.Read(); err == nil {
+					executeCount++
+				}
+				return nil
+			},
+		}}
+		supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
+		_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+			Process: ProcessSpec{Command: "fixture-worker"},
+			Request: supervisorFixtureRequest(t),
+		}, nil)
+		if err == nil || executeCount != 0 {
+			t.Fatalf("protocol dispatch error=%v executeCount=%d", err, executeCount)
+		}
+	})
+
+	t.Run("artifact traversal", func(t *testing.T) {
+		factory := &scriptedProcessFactory{scripts: []workerScript{
+			func(codec *Codec, _ io.Writer) error {
+				if err := scriptInitialize(codec, ProtocolV1); err != nil {
+					return err
+				}
+				execute, err := codec.Read()
+				if err != nil {
+					return err
+				}
+				if err := codec.Write(Message{JSONRPC: "2.0", ID: execute.ID, Result: marshalScript(ExecuteAck{Accepted: true})}); err != nil {
+					return err
+				}
+				event := fixtureEvent()
+				event.Artifacts = []contracts.ArtifactRef{{
+					Path:   "safe/../../escape.txt",
+					Kind:   "fixture",
+					SHA256: strings.Repeat("a", 64),
+				}}
+				if err := codec.Write(Message{JSONRPC: "2.0", Method: NotificationEvent, Params: marshalScript(event)}); err != nil {
+					return err
+				}
+				return codec.Write(Message{JSONRPC: "2.0", Method: NotificationResult, Params: marshalScript(fixtureResult())})
+			},
+		}}
+		supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
+		_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+			Process: ProcessSpec{Command: "fixture-worker"},
+			Request: supervisorFixtureRequest(t),
+		}, nil)
+		if !errors.Is(err, ErrArtifactPath) {
+			t.Fatalf("artifact traversal error=%v", err)
+		}
+	})
+}
+
+func TestSupervisorRedactsTerminalResultFields(t *testing.T) {
+	resolvedValue := "fixture-terminal-sensitive-value"
+	t.Setenv("KEYPOOL_TERMINAL_VALUE", resolvedValue)
+	reference, err := secrets.ParseReference("env://KEYPOOL_TERMINAL_VALUE")
+	if err != nil {
+		t.Fatalf("parse terminal reference: %v", err)
+	}
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			execute, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if err := codec.Write(Message{JSONRPC: "2.0", ID: execute.ID, Result: marshalScript(ExecuteAck{Accepted: true})}); err != nil {
+				return err
+			}
+			result := fixtureResult()
+			result.Diagnostics.Summary = "diagnostic " + resolvedValue
+			result.Diagnostics.Fields = map[string]any{"detail": resolvedValue}
+			result.Outputs = []map[string]any{{"detail": resolvedValue}}
+			return codec.Write(Message{JSONRPC: "2.0", Method: NotificationResult, Params: marshalScript(result)})
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{
+		Factory:  factory,
+		Resolver: secrets.NewResolver(secrets.ResolverOptions{}),
+	})
+	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Process:          ProcessSpec{Command: "fixture-worker"},
+		Request:          supervisorFixtureRequest(t),
+		SecretReferences: map[string]secrets.Reference{"apiToken": reference},
+	}, nil)
+	if err != nil {
+		t.Fatalf("dispatch redacted terminal result: %v", err)
+	}
+	serialized, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal redacted result: %v", err)
+	}
+	if strings.Contains(string(serialized), resolvedValue) || !strings.Contains(string(serialized), secrets.RedactedMarker) {
+		t.Fatalf("terminal result was not redacted: %s", serialized)
+	}
+}
+
+func supervisorFixtureRequest(t *testing.T) contracts.JobRequest {
+	t.Helper()
+	request := fixtureJobRequest()
+	request.RunDirectory = t.TempDir()
+	request.Deadline = time.Now().Add(time.Second).UTC()
+	return request
+}
+
+func scriptInitialize(codec *Codec, protocol string) error {
+	request, err := codec.Read()
+	if err != nil {
+		return err
+	}
+	if request.Method != MethodInitialize {
+		return fmt.Errorf("method=%s want initialize", request.Method)
+	}
+	manifest := fixtureManifest()
+	manifest.ProtocolVersions = []string{protocol}
+	return codec.Write(Message{
+		JSONRPC: "2.0",
+		ID:      request.ID,
+		Result: marshalScript(InitializeResult{
+			ProtocolVersion: protocol,
+			Manifest:        manifest,
+		}),
+	})
+}
+
+func exitAfterReadingOneFrame(codec *Codec, _ io.Writer) error {
+	if _, err := codec.Read(); err != nil {
+		return err
+	}
+	return errors.New("fixture pre-accept exit")
+}
+
+func marshalScript(value any) json.RawMessage {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
+
+type workerScript func(*Codec, io.Writer) error
+
+type scriptedProcessFactory struct {
+	mutex   sync.Mutex
+	scripts []workerScript
+	starts  int
+}
+
+func (factory *scriptedProcessFactory) Start(_ context.Context, _ ProcessSpec) (Process, error) {
+	factory.mutex.Lock()
+	index := factory.starts
+	factory.starts++
+	if index >= len(factory.scripts) {
+		factory.mutex.Unlock()
+		return nil, errors.New("no scripted worker remains")
+	}
+	script := factory.scripts[index]
+	factory.mutex.Unlock()
+	return newScriptedProcess(script), nil
+}
+
+func (factory *scriptedProcessFactory) StartCount() int {
+	factory.mutex.Lock()
+	defer factory.mutex.Unlock()
+	return factory.starts
+}
+
+type scriptedProcess struct {
+	stdin       *io.PipeWriter
+	stdout      *io.PipeReader
+	stderr      *io.PipeReader
+	workerInput *io.PipeReader
+	workerOut   *io.PipeWriter
+	workerErr   *io.PipeWriter
+	done        chan error
+	killOnce    sync.Once
+}
+
+func newScriptedProcess(script workerScript) *scriptedProcess {
+	workerInput, controllerInput := io.Pipe()
+	controllerOutput, workerOutput := io.Pipe()
+	controllerError, workerError := io.Pipe()
+	process := &scriptedProcess{
+		stdin:       controllerInput,
+		stdout:      controllerOutput,
+		stderr:      controllerError,
+		workerInput: workerInput,
+		workerOut:   workerOutput,
+		workerErr:   workerError,
+		done:        make(chan error, 1),
+	}
+	go func() {
+		err := script(NewCodec(workerInput, workerOutput), workerError)
+		_ = workerInput.Close()
+		_ = workerOutput.Close()
+		_ = workerError.Close()
+		process.done <- err
+		close(process.done)
+	}()
+	return process
+}
+
+func (process *scriptedProcess) Stdin() io.WriteCloser { return process.stdin }
+func (process *scriptedProcess) Stdout() io.ReadCloser { return process.stdout }
+func (process *scriptedProcess) Stderr() io.ReadCloser { return process.stderr }
+func (process *scriptedProcess) Wait() error           { return <-process.done }
+func (process *scriptedProcess) Kill() error {
+	process.killOnce.Do(func() {
+		_ = process.stdin.Close()
+		_ = process.stdout.Close()
+		_ = process.stderr.Close()
+		_ = process.workerInput.Close()
+		_ = process.workerOut.Close()
+		_ = process.workerErr.Close()
+	})
+	return nil
+}
