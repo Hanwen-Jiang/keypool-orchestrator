@@ -118,7 +118,7 @@ func (service *Service) Replay(ctx context.Context, revisionID, targetSchemaVers
 }
 
 func (service *Service) validate(ctx context.Context, config map[string]any) error {
-	if err := validateConfig(config); err != nil {
+	if err := ValidatePersistentConfig(config); err != nil {
 		return err
 	}
 	if service.validator == nil {

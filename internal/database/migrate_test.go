@@ -55,18 +55,42 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		}
 	}
 
-	var migrationCount int
-	var version int
-	var name string
-	var checksum string
-	if err := database.QueryRowContext(
+	rows, err := database.QueryContext(
 		context.Background(),
-		"SELECT COUNT(*), version, name, checksum FROM schema_migrations",
-	).Scan(&migrationCount, &version, &name, &checksum); err != nil {
-		t.Fatalf("query migration record: %v", err)
+		"SELECT version, name, checksum FROM schema_migrations ORDER BY version",
+	)
+	if err != nil {
+		t.Fatalf("query migration records: %v", err)
 	}
-	if migrationCount != 1 || version != 1 || name != "initial" || len(checksum) != 64 {
-		t.Fatalf("unexpected migration record: count=%d version=%d name=%q checksum=%q", migrationCount, version, name, checksum)
+	defer rows.Close()
+	wantMigrations := []struct {
+		version int
+		name    string
+	}{
+		{version: 1, name: "initial"},
+		{version: 2, name: "one-active-attempt"},
+	}
+	var migrationIndex int
+	for rows.Next() {
+		var version int
+		var name, checksum string
+		if err := rows.Scan(&version, &name, &checksum); err != nil {
+			t.Fatalf("scan migration record: %v", err)
+		}
+		if migrationIndex >= len(wantMigrations) {
+			t.Fatalf("unexpected extra migration version=%d name=%q", version, name)
+		}
+		want := wantMigrations[migrationIndex]
+		if version != want.version || name != want.name || len(checksum) != 64 {
+			t.Fatalf("migration[%d]=version %d name %q checksum %q", migrationIndex, version, name, checksum)
+		}
+		migrationIndex++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate migration records: %v", err)
+	}
+	if migrationIndex != len(wantMigrations) {
+		t.Fatalf("migration record count=%d want %d", migrationIndex, len(wantMigrations))
 	}
 }
 

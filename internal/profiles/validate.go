@@ -29,6 +29,10 @@ func validateConfig(config map[string]any) error {
 	return validateConfigValue(config, "config")
 }
 
+func ValidatePersistentConfig(config map[string]any) error {
+	return validateConfig(config)
+}
+
 func validateConfigValue(value any, path string) error {
 	switch typed := value.(type) {
 	case map[string]any:

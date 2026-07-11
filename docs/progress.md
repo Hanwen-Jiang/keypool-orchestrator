@@ -15,6 +15,8 @@
 - SQLite uses a pure-Go driver to avoid a CGO runtime requirement.
 - Persistent configuration accepts only secret references; `file://` values require owner-only regular files, Docker secret names cannot traverse their configured directory, and resolved buffers are never passed to the profile repository.
 - Profile revisions use canonical JSON plus deterministic content hashes. Configuration migrations are forward-only, operate on copies, and must produce identical canonical output when replayed twice.
+- Job and attempt state changes use explicit compare-and-swap boundaries. Every job transition records its event in the same SQLite transaction; terminal states are immutable through the service API.
+- One job may have only one active attempt, and one resource may have only one active lease. Restart recovery interrupts active attempts, releases their leases, moves `running` jobs back to `waiting_resource`, and leaves normalization/outbox boundaries and prior events intact.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
@@ -45,6 +47,8 @@
 - [x] Fresh Task 5 verification: `go test ./internal/database -race -count=10`, `go test ./... -race -count=1`, `make fmt lint test`, and `go run ./cmd/secretscan --path .` all pass; Node and Python worker suites remain at 2 passed each and the scanner reports `PASS secret-scan findings=0`.
 - [x] Phase 1 Task 6 profile/secret gate: `env://`, permission-checked `file://`, injectable `keyring://`, and traversal-safe `docker-secret://` resolution; dynamic redaction and explicit buffer wiping; plaintext secret-field rejection; immutable deduplicated revisions; movable defaults; exact replay; absent optional preservation; and deterministic forward-only in-memory migrations are covered.
 - [x] Fresh Task 6 verification: `go test ./internal/secrets ./internal/profiles -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Scanner regression tests still reject quoted hardcoded values while allowing source expressions, and root-only ignore rules no longer hide `internal/secrets` from Git or Docker build context.
+- [x] Phase 1 Task 7 workflow/jobs gate: documented state transitions and terminal semantics, six typed error policies, canonical job/delivery idempotency keys, idempotent job creation, transactional transition events, immutable terminal attempts, one active attempt per job, 50-way resource lease exclusion, owner heartbeat/release, expiry reclaim, and idempotent restart recovery are covered.
+- [x] Fresh Task 7 stress verification: `go test ./internal/database ./internal/workflow ./internal/jobs -race -count=20` passes. Separate 10-run concurrent tests produce exactly one job-transition winner and one attempt-start winner; full repository race/lint/worker/scanner gates remain green with `PASS secret-scan findings=0`.
 
 ## Phase Gates
 
@@ -64,7 +68,7 @@
 ### Phase 1: control-plane foundation
 
 - [ ] Restart resumes nonterminal work without duplicate output delivery.
-- [ ] Concurrent lease tests prevent double assignment.
+- [x] Concurrent lease tests prevent double assignment.
 - [ ] Outbox retry does not rerun acquisition.
 - [x] Immutable profile history remains reproducible after the default pointer changes.
 
@@ -121,4 +125,4 @@
 
 ## Exact Next Task
 
-Execute Phase 1 Task 7: write failing transition-table and typed-error tests, deterministic job/delivery idempotency tests, and a 50-goroutine resource-lease exclusivity test before implementing compare-and-swap job transitions, attempts, events, lease heartbeat/release/reclaim, and restart recovery primitives.
+Execute Phase 1 Task 8: write failing worker crash/cancellation/redaction and transactional outbox tests before implementing process supervision, atomic credential-plus-delivery commit, independent delivery retry, redacted structured logs/diagnostics, and a restarting `poold` daemon that resumes without rerunning completed acquisition.
