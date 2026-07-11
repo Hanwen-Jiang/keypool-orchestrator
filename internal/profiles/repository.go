@@ -91,6 +91,29 @@ func (repository *Repository) ListRevisions(ctx context.Context, profileName str
 	return revisions, nil
 }
 
+func (repository *Repository) ListAllRevisions(ctx context.Context) ([]Revision, error) {
+	rows, err := repository.database.QueryContext(ctx, `
+		SELECT id, profile_name, schema_version, created_at, config_json, content_sha256
+		FROM profile_revisions
+		ORDER BY profile_name, created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list all profile revisions: %w", err)
+	}
+	defer rows.Close()
+	var revisions []Revision
+	for rows.Next() {
+		var revision Revision
+		if err := scanRevision(rows, &revision); err != nil {
+			return nil, fmt.Errorf("scan profile revision: %w", err)
+		}
+		revisions = append(revisions, revision)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate profile revisions: %w", err)
+	}
+	return revisions, nil
+}
+
 func (repository *Repository) setDefault(ctx context.Context, pointer DefaultPointer) (DefaultPointer, error) {
 	err := database.WithTx(ctx, repository.database, func(transaction database.Tx) error {
 		var count int

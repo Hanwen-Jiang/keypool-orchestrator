@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 1 control-plane foundation.
+**Current phase:** Phase 2 guided configuration.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -20,6 +20,9 @@
 - Worker processes may restart only before the `execute` acceptance boundary. An accepted interruption is persisted for recovery rather than replayed in-process; terminal results win over a subsequent process exit.
 - Credential and sink-delivery rows commit atomically. Delivery workers perform remote idempotency lookup before upsert, and delivery retry/recovery never invokes the acquisition runner.
 - Structured logs apply dynamic exact-value redaction before JSON encoding. Diagnostic bundles are permission-restricted whitelist projections containing field paths and hashes rather than configuration values, messages, identities, or sensitive artifact paths/content.
+- `poolctl` writes machine-readable JSON only to stdout and progress/errors only to stderr. Initialization stores the generated API token only in an owner-readable file and persists a `file://` reference.
+- Basic connector/site installation accepts only schema-valid v1 manifests and rejects a CLI kind or site URL that disagrees with the manifest before writing SQLite state.
+- REST authentication stores only a SHA-256 token digest and compares candidate digests in constant time. Run status and CLI output use explicit projections that exclude resolved configuration and transient secret material.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - Default tests are offline and mutation-free. Live probes require an explicit flag plus explicit test resources.
 - Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
@@ -54,6 +57,8 @@
 - [x] Fresh Task 7 stress verification: `go test ./internal/database ./internal/workflow ./internal/jobs -race -count=20` passes. Separate 10-run concurrent tests produce exactly one job-transition winner and one attempt-start winner; full repository race/lint/worker/scanner gates remain green with `PASS secret-scan findings=0`.
 - [x] Phase 1 Task 8 supervisor/outbox/daemon gate: bounded pre-accept worker restart, accepted-interruption handling, deadline cancellation, protocol preflight, stderr/event/result redaction, artifact containment, atomic credential-plus-delivery enqueue, remote idempotency lookup, independent retry/recovery, structured JSON logging, sanitized diagnostic bundles, and `poold --recover-only` are covered.
 - [x] Fresh Task 8 verification: `go test ./internal/workers ./internal/sinks ./internal/logging ./internal/diagnostics ./internal/daemon ./cmd/poold -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. `TestOutboxRetryDoesNotRerunWorker` keeps runner executions at one across restart while the sink retries independently.
+- [x] Phase 1 Task 9 CLI/API gate: `poolctl init`, schema-validated connector/site add, immutable profile create/list/default selection, named/default/revision run selection, deterministic trigger idempotency, paused-run resume, owner-only token storage, health/readiness, authenticated REST create/status/resume, body/time limits, and sanitized response projections are covered.
+- [x] Fresh Task 9 verification: `go test ./cmd/poolctl ./internal/cli ./internal/api -race -count=10`, `go test ./... -race -count=1`, `make fmt-check lint test`, and `go run ./cmd/secretscan --path .` pass. Go vet is clean, Node and Python worker suites remain at 2 passed each, and the scanner reports `PASS secret-scan findings=0`.
 
 ## Phase Gates
 
@@ -130,4 +135,4 @@
 
 ## Exact Next Task
 
-Execute Phase 1 Task 9: write failing CLI command-tree and authenticated REST trigger tests before implementing `poolctl` composition, owner-only initialization state, bearer authentication, required trigger idempotency keys, duplicate-run lookup, health, and sanitized run status.
+Execute Phase 2 Task 10: write failing capability-driven question-generation, absent optional value, redacted diff, explicit confirmation, checkpoint, and stale sink-group repair tests before implementing the configuration schema and wizard engine.

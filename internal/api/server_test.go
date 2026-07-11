@@ -1,0 +1,236 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+)
+
+var apiTestTime = time.Date(2026, 7, 11, 19, 0, 0, 0, time.UTC)
+
+func TestServerHealthAuthIdempotencyAndSanitizedStatus(t *testing.T) {
+	server, databaseHandle, authValue, revisionID := openAPITestServer(t)
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		response := performAPIRequest(t, server, http.MethodGet, path, nil, "", "")
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", path, response.Code, response.Body.String())
+		}
+		if response.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("%s enabled permissive CORS", path)
+		}
+	}
+
+	body := map[string]any{
+		"profileRevisionId": revisionID,
+		"protocol":          "mail-register",
+		"jobType":           "acquire",
+		"targetId":          "site-fixture",
+		"config": map[string]any{
+			"adminKeyRef": "env://EXAMPLE_PANEL_ADMIN_KEY",
+		},
+	}
+	invalidAuthorization := "Bearer " + strings.Repeat("x", 24)
+	for name, test := range map[string]struct {
+		authorization  string
+		idempotencyKey string
+		wantStatus     int
+	}{
+		"missing auth": {authorization: "", idempotencyKey: "trigger-fixture", wantStatus: http.StatusUnauthorized},
+		"invalid auth": {authorization: invalidAuthorization, idempotencyKey: "trigger-fixture", wantStatus: http.StatusUnauthorized},
+		"missing key":  {authorization: "Bearer " + authValue, idempotencyKey: "", wantStatus: http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := performAPIRequest(t, server, http.MethodPost, "/v1/runs", body, test.authorization, test.idempotencyKey)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d want %d body=%s", response.Code, test.wantStatus, response.Body.String())
+			}
+		})
+	}
+
+	first := performAPIRequest(t, server, http.MethodPost, "/v1/runs", body, "Bearer "+authValue, "trigger-fixture")
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first trigger status=%d body=%s", first.Code, first.Body.String())
+	}
+	var firstRun map[string]any
+	if err := json.Unmarshal(first.Body.Bytes(), &firstRun); err != nil {
+		t.Fatalf("decode first trigger: %v", err)
+	}
+	runID := firstRun["id"].(string)
+	second := performAPIRequest(t, server, http.MethodPost, "/v1/runs", body, "Bearer "+authValue, "trigger-fixture")
+	if second.Code != http.StatusOK {
+		t.Fatalf("duplicate trigger status=%d body=%s", second.Code, second.Body.String())
+	}
+	var secondRun map[string]any
+	if err := json.Unmarshal(second.Body.Bytes(), &secondRun); err != nil {
+		t.Fatalf("decode duplicate trigger: %v", err)
+	}
+	if secondRun["id"] != runID {
+		t.Fatalf("duplicate run first=%#v second=%#v", firstRun, secondRun)
+	}
+	assertAPITableCount(t, databaseHandle, "jobs", 1)
+
+	status := performAPIRequest(t, server, http.MethodGet, "/v1/runs/"+runID, nil, "Bearer "+authValue, "")
+	if status.Code != http.StatusOK {
+		t.Fatalf("run status=%d body=%s", status.Code, status.Body.String())
+	}
+	statusBody := status.Body.String()
+	for _, forbidden := range []string{"resolvedConfig", "adminKeyRef", "EXAMPLE_PANEL_ADMIN_KEY", "transientSecrets"} {
+		if strings.Contains(statusBody, forbidden) {
+			t.Fatalf("status response leaked %q: %s", forbidden, statusBody)
+		}
+	}
+	if status.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("run status enabled CORS by default")
+	}
+}
+
+func TestServerResumesPausedRunAndEnforcesBodyLimit(t *testing.T) {
+	server, databaseHandle, authValue, revisionID := openAPITestServer(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: func() time.Time { return apiTestTime }})
+	job, err := jobService.CreateJob(context.Background(), jobs.CreateJobInput{
+		IdempotencyKey:    strings.Repeat("b", 64),
+		Protocol:          "mail-register",
+		JobType:           "acquire",
+		ProfileRevisionID: revisionID,
+		ResolvedConfig:    map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("create paused API job: %v", err)
+	}
+	attempt, err := jobService.StartAttempt(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("start paused API attempt: %v", err)
+	}
+	for _, target := range []workflow.State{
+		workflow.StatePreflight,
+		workflow.StateRunning,
+		workflow.StatePaused,
+	} {
+		job, _, err = jobService.Transition(context.Background(), jobs.TransitionInput{
+			JobID:     job.ID,
+			AttemptID: attempt.ID,
+			Expected:  job.State,
+			Target:    target,
+			Stage:     "fixture." + string(target),
+			Severity:  jobs.EventSeverityInfo,
+			Message:   "fixture transition",
+			Payload:   map[string]any{},
+		})
+		if err != nil {
+			t.Fatalf("pause API job at %s: %v", target, err)
+		}
+	}
+
+	resumed := performAPIRequest(t, server, http.MethodPost, "/v1/runs/"+job.ID+"/resume", nil, "Bearer "+authValue, "")
+	if resumed.Code != http.StatusAccepted {
+		t.Fatalf("resume status=%d body=%s", resumed.Code, resumed.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(resumed.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode resume response: %v", err)
+	}
+	if response["state"] != "preflight" {
+		t.Fatalf("resume response=%#v", response)
+	}
+
+	oversized := bytes.Repeat([]byte("x"), 4096)
+	request := httptest.NewRequest(http.MethodPost, "/v1/runs", bytes.NewReader(oversized))
+	request.Header.Set("Authorization", "Bearer "+authValue)
+	request.Header.Set("Idempotency-Key", "oversized-fixture")
+	responseRecorder := httptest.NewRecorder()
+	server.ServeHTTP(responseRecorder, request)
+	if responseRecorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized status=%d body=%s", responseRecorder.Code, responseRecorder.Body.String())
+	}
+
+	httpServer := server.HTTPServer("127.0.0.1:0")
+	if httpServer.ReadHeaderTimeout <= 0 || httpServer.ReadTimeout <= 0 || httpServer.WriteTimeout <= 0 || httpServer.IdleTimeout <= 0 {
+		t.Fatalf("HTTP server timeouts are not bounded: %#v", httpServer)
+	}
+}
+
+func openAPITestServer(t *testing.T) (*Server, *sql.DB, string, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "api.db")
+	databaseHandle, err := database.Open(context.Background(), path, database.Options{})
+	if err != nil {
+		t.Fatalf("open API test database: %v", err)
+	}
+	t.Cleanup(func() { _ = databaseHandle.Close() })
+	profileService := profiles.NewService(
+		profiles.NewRepository(databaseHandle),
+		profiles.ServiceOptions{Now: func() time.Time { return apiTestTime }},
+	)
+	revision, err := profileService.CreateRevision(context.Background(), "fixture", "v1", map[string]any{
+		"protocol": "mail-register",
+	})
+	if err != nil {
+		t.Fatalf("create API fixture profile: %v", err)
+	}
+	authValue := "fixture-api-auth-value"
+	server := NewServer(ServerOptions{
+		Database:     databaseHandle,
+		BearerToken:  []byte(authValue),
+		Now:          func() time.Time { return apiTestTime },
+		MaxBodyBytes: 1024,
+	})
+	return server, databaseHandle, authValue, revision.ID
+}
+
+func performAPIRequest(
+	t *testing.T,
+	handler http.Handler,
+	method string,
+	path string,
+	body any,
+	authorization string,
+	idempotencyKey string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("encode API request: %v", err)
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if authorization != "" {
+		request.Header.Set("Authorization", authorization)
+	}
+	if idempotencyKey != "" {
+		request.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func assertAPITableCount(t *testing.T, databaseHandle *sql.DB, table string, want int) {
+	t.Helper()
+	var count int
+	if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+		t.Fatalf("count API table %s: %v", table, err)
+	}
+	if count != want {
+		t.Fatalf("API table %s count=%d want %d", table, count, want)
+	}
+}
