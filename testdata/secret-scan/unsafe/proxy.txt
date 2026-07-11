@@ -1,0 +1,1 @@
+socks5://detector:DETECTION_SENTINEL_PROXY_PASSWORD@proxy.invalid:1080

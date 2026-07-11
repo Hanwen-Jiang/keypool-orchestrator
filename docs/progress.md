@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** pre-implementation audit and Phase 0 planning.
+**Current phase:** Phase 1 control-plane foundation.
 **Last updated:** 2026-07-11.
 
 ## Decisions
@@ -30,13 +30,15 @@
 - [x] Ran safe Node baseline: `npm test` -> 214 passed, 0 failed.
 - [x] Ran safe dependency-free Python baseline: 15 passed, 0 failed.
 - [x] Recorded Python dependency baseline: 10 additional tests cannot import because `curl_cffi` is absent from the current interpreter.
-- [x] Recorded local toolchain: Go 1.26.1, Node 26.4.0, Python 3.12.13, SQLite 3.51.0, GNU Make 3.81.
+- [x] Recorded toolchains: Go 1.26.1, Node 26.4.0, SQLite 3.51.0, GNU Make 3.81; the source-audit interpreter was Python 3.12.13 and the target repository's isolated environment is Python 3.14.5 with a declared project minimum of 3.12.
 - [x] Phase 0 Task 1 schema gate: eight v1 schemas, eight valid examples, eight rejected invalid examples, embedded canonical loading, and unknown-schema rejection pass through `make schema`.
 - [x] Phase 0 Task 2 protocol gate: framing/version/4 MiB limits, manifest negotiation, health, capability drift validation, execute ordering, job/attempt correlation, monotonic events, deadline cancellation, terminal-result race handling, structured redaction, and the Go reference worker pass under `go test ./... -race -count=1`.
 - [x] Shared black-box runner result for Go: `PASS worker=hello-go protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
 - [x] Phase 0 Task 3 local gates: Node `node:test` 2 passed; Python pytest 2 passed; Python ruff and strict mypy reported no issues.
 - [x] Shared black-box runner result for Node: `PASS worker=github-node protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
 - [x] Shared black-box runner result for Python: `PASS worker=compatibility-python protocol=keypool.worker/v1 cases=initialize,health,capabilities,execute,cancel,redaction`.
+- [x] Phase 0 Task 4 scanner gate: six synthetic content-rule classes, forbidden runtime paths, symlink escapes, safe secret references, ignore scoping, and the full repository pass; CLI result is `PASS secret-scan findings=0`.
+- [x] Fresh Phase 0 verification: `make fmt schema test-contract secret-scan`, `make lint test`, and `go test ./... -race -count=1` all pass.
 
 ## Phase Gates
 
@@ -44,14 +46,14 @@
 
 - [x] Source inventory covers entrypoints, actual flows, reusable tests, coupling, forbidden artifacts, capability matrix, and migration decisions.
 - [x] Master implementation plan has passed placeholder, coverage, and type-consistency review.
-- [ ] Audit and plan commit exists in the new repository.
+- [x] Audit and plan commit exists in the new repository (`91b89ec`).
 
 ### Phase 0: repository and contracts
 
-- [ ] Go, Node, and Python hello workers pass one shared protocol contract suite.
-- [ ] All eight v1 JSON Schemas validate examples and reject incompatible fixtures.
-- [ ] Secret and forbidden-runtime-path scan passes on working tree and generated test artifacts.
-- [ ] No source runtime artifact is present.
+- [x] Go, Node, and Python hello workers pass one shared protocol contract suite.
+- [x] All eight v1 JSON Schemas validate examples and reject incompatible fixtures.
+- [x] Secret and forbidden-runtime-path scan passes on working tree and generated test artifacts.
+- [x] No source runtime artifact is present.
 
 ### Phase 1: control-plane foundation
 
@@ -113,4 +115,4 @@
 
 ## Exact Next Task
 
-Execute Phase 0 Task 4: write failing secret-value, credentialed-proxy, private-key, and forbidden-runtime-path scanner tests; implement redacted findings; then run the complete Phase 0 gate.
+Execute Phase 1 Task 5: write failing SQLite migration, constraint, idempotency, and immutable-profile database tests before adding the initial migration and transaction helpers.

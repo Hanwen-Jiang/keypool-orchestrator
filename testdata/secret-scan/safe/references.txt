@@ -1,0 +1,6 @@
+API_KEY_REF=env://EXAMPLE_API_KEY
+PASSWORD_REF=file:///run/secrets/example_password
+TOKEN_REF=keyring://keypool/example_token
+ADMIN_KEY_REF=docker-secret://example_admin_key
+TRANSIENT_TEST_VALUE=CONTRACT_TEST_SECRET_VALUE
+SERVICE_URL=https://service.invalid
