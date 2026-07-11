@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "v1",
+  "jobId": "job-example-001",
+  "attemptId": "attempt-example-001",
+  "sequence": 1,
+  "stage": "hello.running",
+  "timestamp": "2026-07-11T12:59:01Z",
+  "severity": "info",
+  "message": "fixture task started",
+  "progress": {
+    "current": 0,
+    "total": 1,
+    "unit": "tasks"
+  },
+  "artifacts": []
+}

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "v1",
+  "jobId": "job-example-001",
+  "attemptId": "attempt-example-001",
+  "status": "succeeded",
+  "outputs": [
+    {
+      "kind": "hello",
+      "message": "fixture hello"
+    }
+  ],
+  "resourceUpdates": [
+    {
+      "resourceType": "fixture-resource",
+      "resourceId": "resource-example-001",
+      "action": "release",
+      "state": "available",
+      "data": {}
+    }
+  ],
+  "diagnostics": {
+    "summary": "fixture task completed",
+    "artifactRefs": [],
+    "fields": {
+      "echoLength": 13
+    }
+  },
+  "retry": {
+    "recommended": false
+  },
+  "error": null
+}

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.keypool-orchestrator.invalid/v1/sink-delivery.schema.json",
+  "title": "SinkDelivery v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "deliveryId",
+    "credentialId",
+    "sinkId",
+    "mapping",
+    "idempotencyKey",
+    "state",
+    "attemptCount",
+    "nextAttemptAt",
+    "createdAt",
+    "updatedAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "v1" },
+    "deliveryId": { "$ref": "#/$defs/id" },
+    "credentialId": { "$ref": "#/$defs/id" },
+    "sinkId": { "$ref": "#/$defs/id" },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uploadMode",
+        "name",
+        "destinationGroups",
+        "mutableFields",
+        "modelMapping"
+      ],
+      "properties": {
+        "uploadMode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "destinationGroups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }
+          }
+        },
+        "mutableFields": { "type": "object" },
+        "modelMapping": {
+          "type": "object",
+          "propertyNames": { "minLength": 1, "maxLength": 256 },
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
+    },
+    "idempotencyKey": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "state": { "enum": ["pending", "delivering", "retry_wait", "delivered", "dead"] },
+    "attemptCount": { "type": "integer", "minimum": 0 },
+    "nextAttemptAt": { "type": ["string", "null"], "format": "date-time" },
+    "lastError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "message"],
+      "properties": {
+        "category": {
+          "enum": [
+            "transient_network",
+            "stale_remote_config",
+            "invalid_config",
+            "unsupported_capability",
+            "manual_required",
+            "fatal"
+          ]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2048 }
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

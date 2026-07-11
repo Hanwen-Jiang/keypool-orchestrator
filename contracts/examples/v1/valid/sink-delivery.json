@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "v1",
+  "deliveryId": "delivery-example-001",
+  "credentialId": "credential-example-001",
+  "sinkId": "sink-example-001",
+  "mapping": {
+    "uploadMode": "openai",
+    "name": "fixture-account",
+    "destinationGroups": [
+      {
+        "id": "group-example-001",
+        "name": "Fixture Destination"
+      }
+    ],
+    "mutableFields": {
+      "concurrency": 1,
+      "priority": 10,
+      "schedulable": true
+    },
+    "modelMapping": {
+      "fixture-model-1": "fixture-model-1"
+    }
+  },
+  "idempotencyKey": "0000000000000000000000000000000000000000000000000000000000000000",
+  "state": "pending",
+  "attemptCount": 0,
+  "nextAttemptAt": null,
+  "createdAt": "2026-07-11T12:59:31Z",
+  "updatedAt": "2026-07-11T12:59:31Z"
+}

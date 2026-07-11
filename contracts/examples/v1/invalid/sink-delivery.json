@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "v1",
+  "deliveryId": "delivery-example-001",
+  "credentialId": "credential-example-001",
+  "sinkId": "sink-example-001",
+  "mapping": {
+    "uploadMode": "openai",
+    "name": "fixture-account",
+    "destinationGroups": [],
+    "mutableFields": {},
+    "modelMapping": {}
+  },
+  "idempotencyKey": "short",
+  "state": "uploaded-sometime",
+  "attemptCount": -1,
+  "nextAttemptAt": "soon",
+  "createdAt": "today",
+  "updatedAt": "today"
+}

@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "v1",
+  "siteId": "fixture-new-api",
+  "version": "1.0.0",
+  "origins": {
+    "site": "https://site.invalid",
+    "api": "https://api.site.invalid"
+  },
+  "panelFamily": "new-api",
+  "registration": {
+    "available": true,
+    "endpoint": {
+      "method": "POST",
+      "path": "/api/user/register"
+    }
+  },
+  "authMethods": ["password", "email-otp"],
+  "otp": {
+    "required": true,
+    "stage": "register",
+    "addressSourceCapabilities": ["static-pool", "allocation-api"],
+    "messageSourceCapabilities": ["mail-api", "imap", "pop3"],
+    "senderDomains": ["mailer.site.invalid"],
+    "subjectTerms": ["Fixture API"]
+  },
+  "challenges": [
+    {
+      "type": "turnstile",
+      "stages": ["send-code"],
+      "required": true,
+      "siteKeySource": "public-settings"
+    }
+  ],
+  "endpoints": {
+    "sendCode": {
+      "method": "POST",
+      "path": "/api/verification"
+    },
+    "createKey": {
+      "method": "POST",
+      "path": "/api/token"
+    }
+  },
+  "keyOptions": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": { "type": "string" },
+      "group": { "type": "string" },
+      "unlimited": { "type": "boolean" }
+    }
+  },
+  "probes": {
+    "groups": true,
+    "models": true,
+    "balance": false,
+    "keyHealth": true
+  },
+  "evidence": [
+    {
+      "source": "served-asset",
+      "reference": "testdata/fixtures/sites/new-api/public-settings.json",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

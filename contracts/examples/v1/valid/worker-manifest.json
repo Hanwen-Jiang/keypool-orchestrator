@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "v1",
+  "workerId": "hello-go",
+  "workerVersion": "0.1.0",
+  "protocolVersions": ["keypool.worker/v1"],
+  "capabilities": [
+    {
+      "name": "hello.echo",
+      "version": "v1",
+      "modes": ["fixture"]
+    }
+  ],
+  "taskSchemas": {
+    "hello.echo": {
+      "request": "https://schemas.keypool-orchestrator.invalid/tasks/hello-echo-request.json",
+      "result": "https://schemas.keypool-orchestrator.invalid/tasks/hello-echo-result.json"
+    }
+  },
+  "artifactTypes": ["diagnostic"],
+  "health": {
+    "summary": "fixture worker ready",
+    "dependencies": []
+  }
+}

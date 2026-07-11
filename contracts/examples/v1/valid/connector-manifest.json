@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "local-fixture-sink",
+  "kind": "sink",
+  "version": "1.0.0",
+  "implementation": {
+    "type": "go"
+  },
+  "capabilities": [
+    "sink.health",
+    "sink.discover-options",
+    "sink.lookup-idempotency",
+    "sink.upsert-credential"
+  ],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "directory": {
+        "type": "string"
+      },
+      "encryptionKeyRef": {
+        "type": "string",
+        "x-keypool-secret": true
+      }
+    },
+    "required": ["directory"]
+  },
+  "secretFields": ["/encryptionKeyRef"],
+  "healthCheck": {
+    "taskType": "sink.health",
+    "timeoutMs": 5000
+  }
+}

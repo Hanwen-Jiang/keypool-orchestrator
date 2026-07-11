@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "v1",
+  "protocolVersion": "keypool.worker/v1",
+  "jobId": "job-example-001",
+  "attemptId": "attempt-example-001",
+  "traceId": "trace-example-001",
+  "profileRevisionId": "profile-example-001",
+  "taskType": "hello.echo",
+  "deadline": "2026-07-11T13:00:00Z",
+  "runDirectory": "/run/keypool/jobs/job-example-001",
+  "config": {
+    "message": "fixture hello"
+  },
+  "transientSecrets": {},
+  "leases": [
+    {
+      "leaseId": "lease-example-001",
+      "resourceType": "fixture-resource",
+      "resourceId": "resource-example-001",
+      "expiresAt": "2026-07-11T13:00:00Z",
+      "metadata": {
+        "mode": "fixture"
+      }
+    }
+  ]
+}

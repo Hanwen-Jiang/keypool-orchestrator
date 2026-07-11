@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.keypool-orchestrator.invalid/v1/job-result.schema.json",
+  "title": "JobResult v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "jobId",
+    "attemptId",
+    "status",
+    "outputs",
+    "resourceUpdates",
+    "diagnostics",
+    "retry"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "v1" },
+    "jobId": { "$ref": "#/$defs/id" },
+    "attemptId": { "$ref": "#/$defs/id" },
+    "status": { "enum": ["succeeded", "failed", "cancelled", "paused"] },
+    "outputs": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "resourceUpdates": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/resourceUpdate" }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "artifactRefs"],
+      "properties": {
+        "summary": { "type": "string", "maxLength": 2048 },
+        "artifactRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+            "maxLength": 1024
+          }
+        },
+        "fields": { "type": "object" }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recommended"],
+      "properties": {
+        "recommended": { "type": "boolean" },
+        "category": { "$ref": "#/$defs/errorCategory" },
+        "delayMs": { "type": "integer", "minimum": 0 },
+        "resumeCheckpoint": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "error": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["category", "message", "retryable"],
+      "properties": {
+        "category": { "$ref": "#/$defs/errorCategory" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "retryable": { "type": "boolean" },
+        "details": { "type": "object" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "enum": ["failed", "paused"] } },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["error"],
+        "properties": { "error": { "type": "object" } }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "errorCategory": {
+      "enum": [
+        "transient_network",
+        "stale_remote_config",
+        "invalid_config",
+        "unsupported_capability",
+        "manual_required",
+        "fatal"
+      ]
+    },
+    "resourceUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resourceType", "resourceId", "action", "state", "data"],
+      "properties": {
+        "resourceType": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9.-]{1,63}$"
+        },
+        "resourceId": { "$ref": "#/$defs/id" },
+        "action": { "enum": ["create", "update", "release", "quarantine"] },
+        "state": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "data": { "type": "object" }
+      }
+    }
+  }
+}

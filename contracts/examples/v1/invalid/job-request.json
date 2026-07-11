@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "v1",
+  "protocolVersion": "keypool.worker/v2",
+  "jobId": "job-example-001",
+  "taskType": "hello.echo",
+  "deadline": "not-a-time",
+  "runDirectory": "",
+  "config": {},
+  "transientSecrets": {},
+  "leases": []
+}

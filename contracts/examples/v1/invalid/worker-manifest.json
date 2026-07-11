@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "v1",
+  "workerVersion": "0.1.0",
+  "protocolVersions": ["keypool.worker/v9"],
+  "capabilities": [],
+  "taskSchemas": {}
+}

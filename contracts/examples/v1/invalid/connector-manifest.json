@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "bad-connector",
+  "kind": "database-root-access",
+  "version": "1",
+  "implementation": {
+    "type": "python"
+  },
+  "capabilities": [],
+  "configSchema": {},
+  "secretFields": ["adminKey"],
+  "healthCheck": {
+    "taskType": "health",
+    "timeoutMs": 1
+  }
+}

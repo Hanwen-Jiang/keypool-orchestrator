@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.keypool-orchestrator.invalid/v1/job-request.schema.json",
+  "title": "JobRequest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "protocolVersion",
+    "jobId",
+    "attemptId",
+    "taskType",
+    "deadline",
+    "runDirectory",
+    "config",
+    "transientSecrets",
+    "leases"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "v1" },
+    "protocolVersion": { "const": "keypool.worker/v1" },
+    "jobId": { "$ref": "#/$defs/id" },
+    "attemptId": { "$ref": "#/$defs/id" },
+    "traceId": { "$ref": "#/$defs/id" },
+    "profileRevisionId": { "$ref": "#/$defs/id" },
+    "taskType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{1,127}$"
+    },
+    "deadline": { "type": "string", "format": "date-time" },
+    "runDirectory": { "type": "string", "minLength": 1, "maxLength": 4096 },
+    "config": { "type": "object" },
+    "transientSecrets": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$" },
+      "additionalProperties": {
+        "type": "string",
+        "x-keypool-secret": true
+      }
+    },
+    "leases": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/lease" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leaseId", "resourceType", "resourceId", "expiresAt"],
+      "properties": {
+        "leaseId": { "$ref": "#/$defs/id" },
+        "resourceType": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9.-]{1,63}$"
+        },
+        "resourceId": { "$ref": "#/$defs/id" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "metadata": { "type": "object" }
+      }
+    }
+  }
+}

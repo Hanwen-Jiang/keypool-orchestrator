@@ -1,0 +1,54 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+config.local.*
+
+# Controller state and runtime output
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+data/
+run/
+artifacts/
+logs/
+results/
+reports/
+screenshots/
+captchas/
+diagnostic-bundles/
+*.log
+*.pool_state.json
+*cookies*.json
+*sessions*.json
+*sessions*.jsonl
+
+# Browser and worker state
+.browsers/
+.chrome-*/
+browser-profile*/
+playwright-report/
+test-results/
+
+# Language tooling
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage/
+dist/
+build/
+
+# Editor, OS, and worktree metadata
+.DS_Store
+.idea/
+.vscode/
+.worktrees/

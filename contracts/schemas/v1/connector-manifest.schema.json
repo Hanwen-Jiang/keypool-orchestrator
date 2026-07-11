@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.keypool-orchestrator.invalid/v1/connector-manifest.schema.json",
+  "title": "ConnectorManifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "connectorId",
+    "kind",
+    "version",
+    "implementation",
+    "capabilities",
+    "configSchema",
+    "secretFields",
+    "healthCheck"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "v1" },
+    "connectorId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$"
+    },
+    "kind": {
+      "enum": [
+        "mail-address",
+        "mail-message",
+        "proxy",
+        "solver",
+        "site",
+        "sink",
+        "llm",
+        "custom"
+      ]
+    },
+    "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["go", "node", "python", "http"] },
+        "workerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        },
+        "endpoint": { "type": "string", "format": "uri" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "enum": ["node", "python"] } },
+            "required": ["type"]
+          },
+          "then": { "required": ["workerId"] }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "http" } },
+            "required": ["type"]
+          },
+          "then": { "required": ["endpoint"] }
+        }
+      ]
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{1,127}$"
+      }
+    },
+    "taskTypes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{1,127}$"
+      }
+    },
+    "configSchema": { "type": "object" },
+    "secretFields": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^/" }
+    },
+    "healthCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskType", "timeoutMs"],
+      "properties": {
+        "taskType": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9.-]{1,127}$"
+        },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 300000 }
+      }
+    }
+  }
+}

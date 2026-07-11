@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "v1",
+  "siteId": "fixture-site",
+  "version": "1",
+  "origins": {
+    "site": "not-a-url",
+    "api": "not-a-url"
+  },
+  "panelFamily": "guessed-family",
+  "registration": { "available": true },
+  "authMethods": [],
+  "otp": {
+    "required": true,
+    "stage": "after-payment",
+    "addressSourceCapabilities": [],
+    "messageSourceCapabilities": [],
+    "senderDomains": [],
+    "subjectTerms": []
+  },
+  "challenges": [],
+  "endpoints": {},
+  "keyOptions": {},
+  "probes": {
+    "groups": false,
+    "models": false,
+    "balance": false,
+    "keyHealth": false
+  },
+  "evidence": []
+}

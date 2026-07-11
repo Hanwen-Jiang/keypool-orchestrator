@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "v1",
+  "jobId": "job-example-001",
+  "attemptId": "attempt-example-001",
+  "status": "done",
+  "outputs": [],
+  "resourceUpdates": [],
+  "diagnostics": {
+    "summary": "invalid fixture",
+    "artifactRefs": []
+  },
+  "retry": {
+    "recommended": false
+  }
+}

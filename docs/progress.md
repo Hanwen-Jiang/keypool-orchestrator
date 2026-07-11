@@ -31,6 +31,7 @@
 - [x] Ran safe dependency-free Python baseline: 15 passed, 0 failed.
 - [x] Recorded Python dependency baseline: 10 additional tests cannot import because `curl_cffi` is absent from the current interpreter.
 - [x] Recorded local toolchain: Go 1.26.1, Node 26.4.0, Python 3.12.13, SQLite 3.51.0, GNU Make 3.81.
+- [x] Phase 0 Task 1 schema gate: eight v1 schemas, eight valid examples, eight rejected invalid examples, embedded canonical loading, and unknown-schema rejection pass through `make schema`.
 
 ## Phase Gates
 
@@ -107,4 +108,4 @@
 
 ## Exact Next Task
 
-Commit the audit/plan ledger, then execute Phase 0 Task 1 by writing failing schema/example validation tests before adding schema implementations.
+Execute Phase 0 Task 2: write failing JSON-RPC framing, protocol-negotiation, event/result, deadline, cancellation, and redaction tests before implementing Worker Protocol v1 and the Go reference worker.
