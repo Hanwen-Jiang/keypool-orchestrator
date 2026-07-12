@@ -33,8 +33,11 @@ projection. For a paused run, repair only the checkpoint field and resume with:
 poolctl run resume RUN_ID
 ```
 
-MCP `run.resume` provides the same state transition for external agents.
-Terminal runs cannot be resumed.
+MCP `run.resume` provides the same state transition for external agents when
+no repair checkpoint is present. For a run with a stale-option checkpoint,
+only `poolctl` performs the required one-node prompt and confirmation; REST and
+MCP resume calls return a conflict instead of bypassing repair. Terminal runs
+cannot be resumed.
 
 ## Outbox operations
 

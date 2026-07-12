@@ -25,7 +25,7 @@
 - REST authentication stores only a SHA-256 token digest and compares candidate digests in constant time. Run status and CLI output use explicit projections that exclude resolved configuration and transient secret material.
 - Capability contributions expand connector `configSchema` and site `keyOptions` into stable dotted question IDs. Manifest `secretFields` always force secret display handling, including existing camelCase schema fields.
 - Remote option snapshots carry IDs, names, a revision SHA-256, and fetch time. Wizard diffs show live option identity while replacing secret references with scheme plus a stable domain-separated fingerprint.
-- A stale remote option repairs only its checkpoint node. Confirmation can apply a run-only snapshot override or create a new immutable profile revision without changing historical content.
+- A stale remote option checkpoint persists atomically with the paused job and event. `poolctl run resume` verifies it against the immutable revision and current run snapshot, refreshes and asks only that node, then uses checkpoint/config compare-and-swap to apply either a run-only override or a new immutable revision; REST and MCP cannot bypass interactive repair.
 - Empty optional configuration fields remain absent rather than receiving invented defaults.
 - API, IMAP, and POP message sources share one immutable mailbox contract and one correlation/claim implementation. Go supplies the mailbox lease and prior durable claims; the Python worker returns a claim resource update and never owns a global mailbox pool.
 - `mail.otp.poll` is fixture-only in the advertised v1 capability. Retrieved OTP values use an owner-only attempt artifact and sanitized reference; address and auth material remain transient request inputs.
@@ -117,11 +117,14 @@
 - [x] `poolctl profile create` now starts a two-stage guided wizard when `--config-json` is absent: it snapshots installed connector/site/sink choices, expands only selected manifest schemas and the selected trigger branch, parses typed terminal answers, hides secret input on a TTY, validates selected subtrees with format assertions and no external `$ref`, shows one fully redacted diff, and commits only after `y`/`yes`. The explicit JSON automation path remains compatible.
 - [x] Guided `optionSource` resolution now runs at the exact question after prior answers are available, validates and caches each snapshot once, and composes the built-in Sub2API group endpoint with a request-scoped secret resolver. CLI integration proves the exact `GET /api/v1/admin/groups?page_size=50` request, live group ID/name diff, persisted selected ID, absent admin reference/value output, and fail-closed 307 behavior with zero redirected requests and zero revisions.
 - [x] Fresh guided-option verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans both report `findings=0`.
+- [x] Persisted stale-option repair now spans SQLite, `jobs`, `wizard`, and `poolctl`: validated checkpoints include the detection snapshot, pause and repair updates are atomic, both repair modes refresh a fake Sub2API group and ask one node, decline changes nothing, run-config CAS prevents concurrent overwrite, and REST/MCP resume calls fail closed instead of bypassing the checkpoint.
+- [x] Fresh stale-repair verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages pass, all dependency audits report no known vulnerabilities, and both working-tree and Git-history scans report `findings=0`.
 
 ## Completion Audit Gaps
 
 - [ ] Add production adapters for supported site group/model `optionSource` fields. Installed registry selections and built-in Sub2API sink groups now resolve automatically; unknown site/connector sources return `unsupported_capability` without guessing.
-- [ ] `poolctl run resume` must reopen a persisted stale-option checkpoint and apply either a run-only override or a new immutable profile revision.
+- [x] `poolctl run resume` reopens a persisted stale-option checkpoint and applies either a run-only override or a new immutable profile revision after one-node confirmation.
+- [ ] Production daemon preflight must detect a newly stale remote selection and call the persisted checkpoint boundary automatically; the persistence and user repair path are now composed.
 - [ ] Confirmed profile trigger policies must install persistent schedules, including independent GitHub-session stock policy.
 - [ ] Production `poold` must resolve configured local, Sub2API, and custom sinks rather than only a startup-wide local sink.
 - [ ] Managed-AI must have a production entrypoint that composes the LLM client with MCP verification/registry lifecycle; Prompt-Pack mode is already reachable through `poolmcp`.
@@ -207,4 +210,4 @@
 
 ## Exact Next Task
 
-Persist stale option snapshots/checkpoints and reopen them through `poolctl run resume`, asking only the invalid node and applying either a run-only override or a new immutable profile revision. Then install confirmed trigger schedules and continue through the ordered gaps in `docs/audit/completion-audit.md`; supported site group/model discovery, Docker, and publication gates remain explicit outstanding work.
+Wire production daemon preflight to detect newly stale remote selections and persist the one-node checkpoint before worker mutation. Then install confirmed trigger schedules and continue through the ordered gaps in `docs/audit/completion-audit.md`; supported site group/model discovery, Docker, and publication gates remain explicit outstanding work.

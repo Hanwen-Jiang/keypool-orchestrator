@@ -157,6 +157,75 @@ func TestDatabaseRunOperatorResumesThroughJobStateMachine(t *testing.T) {
 	}
 }
 
+func TestDatabaseRunOperatorRefusesCheckpointResume(t *testing.T) {
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(t.TempDir(), "mcp-checkpoint-run.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open MCP checkpoint run database: %v", err)
+	}
+	t.Cleanup(func() { _ = databaseHandle.Close() })
+	now := time.Date(2026, 7, 12, 11, 0, 0, 0, time.UTC)
+	profileHash := sha256.Sum256([]byte("mcp-checkpoint-profile"))
+	if _, err := databaseHandle.ExecContext(context.Background(), `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES ('profile-checkpoint-run', 'fixture', 'v1', '{}', ?, ?)`,
+		fmt.Sprintf("%x", profileHash), now.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("seed MCP checkpoint profile: %v", err)
+	}
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: func() time.Time { return now }})
+	idempotency := sha256.Sum256([]byte("mcp-checkpoint-run"))
+	job, err := jobService.CreateJob(context.Background(), jobs.CreateJobInput{
+		IdempotencyKey: fmt.Sprintf("%x", idempotency), Protocol: "mail-register",
+		JobType: "acquire", ProfileRevisionID: "profile-checkpoint-run",
+		ResolvedConfig: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("create MCP checkpoint run: %v", err)
+	}
+	attempt, err := jobService.StartAttempt(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("start MCP checkpoint attempt: %v", err)
+	}
+	job, _, err = jobService.Transition(context.Background(), jobs.TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StateQueued, Target: workflow.StatePreflight,
+		Stage: "fixture.preflight", Severity: jobs.EventSeverityInfo,
+		Message: "fixture preflight", Payload: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("enter MCP checkpoint preflight: %v", err)
+	}
+	job, _, err = jobService.PauseWithCheckpoint(context.Background(), jobs.TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StatePreflight, Target: workflow.StatePaused,
+		Stage: "fixture.stale_option", Severity: jobs.EventSeverityWarn,
+		Category: workflow.ErrorStaleRemoteConfig,
+		Message:  "fixture stale option", Payload: map[string]any{},
+	}, map[string]any{
+		"category": "stale_remote_config",
+		"nodeId":   "sinks.panel.destination_group",
+	})
+	if err != nil {
+		t.Fatalf("pause MCP checkpoint run: %v", err)
+	}
+	operator := NewDatabaseRunOperator(databaseHandle, func() time.Time { return now })
+
+	if _, err := operator.Resume(context.Background(), job.ID); err == nil ||
+		!strings.Contains(err.Error(), "interactive repair") {
+		t.Fatalf("MCP checkpoint resume error=%v", err)
+	}
+	reloaded, err := jobService.GetJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("reload MCP checkpoint run: %v", err)
+	}
+	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON == "" {
+		t.Fatalf("MCP bypass changed checkpoint run=%#v", reloaded)
+	}
+}
+
 type fixtureProfileReplayer struct {
 	snapshot profiles.Snapshot
 	calls    int

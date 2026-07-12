@@ -65,6 +65,7 @@ func TestDeletedSinkGroupRepairsOnlyCheckpointForOverrideOrNewRevision(t *testin
 		SchemaVersion:     "v1",
 		ProfileValues:     initial,
 		RunValues:         initial,
+		OptionSnapshot:    refreshed,
 	}
 
 	overrideIO := &scriptedIO{
@@ -128,6 +129,12 @@ func TestRepairRejectsReplacementOutsideRefreshedSnapshot(t *testing.T) {
 		Required:     true,
 		OptionSource: "sinks.panel_a.groups",
 	}
+	refreshed := keyconfig.OptionSnapshot{
+		Source:         question.OptionSource,
+		RevisionSHA256: strings.Repeat("d", 64),
+		FetchedAt:      time.Date(2026, 7, 11, 21, 30, 0, 0, time.UTC),
+		Options:        []keyconfig.Option{{ID: "group-current", Name: "Current Group"}},
+	}
 	checkpoint := Checkpoint{
 		Category:          workflow.ErrorStaleRemoteConfig,
 		NodeID:            question.ID,
@@ -137,25 +144,68 @@ func TestRepairRejectsReplacementOutsideRefreshedSnapshot(t *testing.T) {
 		SchemaVersion:     "v1",
 		ProfileValues:     repairProfileFixture(),
 		RunValues:         repairProfileFixture(),
+		OptionSnapshot:    refreshed,
 	}
 	input := &scriptedIO{
 		answers:   map[string]any{question.ID: "group-still-missing"},
 		confirmed: true,
 	}
 	_, err := (Repairer{
-		IO: input,
-		Refresher: &recordingRefresher{snapshot: keyconfig.OptionSnapshot{
-			Source:         question.OptionSource,
-			RevisionSHA256: strings.Repeat("d", 64),
-			FetchedAt:      time.Date(2026, 7, 11, 21, 30, 0, 0, time.UTC),
-			Options:        []keyconfig.Option{{ID: "group-current", Name: "Current Group"}},
-		}},
+		IO:        input,
+		Refresher: &recordingRefresher{snapshot: refreshed},
 	}).Repair(context.Background(), checkpoint, RepairRunOnly)
 	if err == nil {
 		t.Fatal("repair accepted a replacement outside refreshed choices")
 	}
 	if input.confirmCalls != 0 {
 		t.Fatalf("invalid replacement reached confirmation %d times", input.confirmCalls)
+	}
+}
+
+func TestDecodeCheckpointRequiresValidatedStaleOptionSnapshot(t *testing.T) {
+	question := keyconfig.Question{
+		ID:           "sinks.panel_a.destination_group",
+		Type:         "string",
+		Required:     true,
+		OptionSource: "sinks.panel_a.groups",
+	}
+	checkpoint := Checkpoint{
+		Category:          workflow.ErrorStaleRemoteConfig,
+		NodeID:            question.ID,
+		Question:          question,
+		ProfileName:       "fixture",
+		ProfileRevisionID: "profile-revision-fixture",
+		SchemaVersion:     "v1",
+		ProfileValues:     repairProfileFixture(),
+		RunValues:         repairProfileFixture(),
+		OptionSnapshot: keyconfig.OptionSnapshot{
+			Source: question.OptionSource, RevisionSHA256: strings.Repeat("9", 64),
+			FetchedAt: time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC),
+			Options:   []keyconfig.Option{{ID: "group-new", Name: "Replacement Group"}},
+		},
+	}
+	encoded, err := json.Marshal(checkpoint)
+	if err != nil {
+		t.Fatalf("encode checkpoint fixture: %v", err)
+	}
+
+	decoded, err := DecodeCheckpoint(string(encoded))
+	if err != nil {
+		t.Fatalf("decode persisted checkpoint: %v", err)
+	}
+	if decoded.NodeID != question.ID || decoded.OptionSnapshot.RevisionSHA256 != strings.Repeat("9", 64) {
+		t.Fatalf("decoded checkpoint=%#v", decoded)
+	}
+	if _, err := DecodeCheckpoint(string(encoded) + `{}`); err == nil {
+		t.Fatal("checkpoint decoder accepted trailing JSON")
+	}
+	checkpoint.OptionSnapshot.Source = "sinks.other.groups"
+	invalid, err := json.Marshal(checkpoint)
+	if err != nil {
+		t.Fatalf("encode invalid checkpoint: %v", err)
+	}
+	if _, err := DecodeCheckpoint(string(invalid)); err == nil {
+		t.Fatal("checkpoint decoder accepted a mismatched option snapshot")
 	}
 }
 

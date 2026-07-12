@@ -45,7 +45,9 @@ active lease.
 Do not rerun acquisition. Check sink discovery, authentication references,
 remote idempotency lookup, destination groups, and retry due time. A deleted
 group should pause at `stale_remote_config` and request only a replacement
-group.
+group. Run `poolctl run resume RUN_ID`; choose `run-only` to preserve the
+profile revision or `new-revision` to retain the original and create a repaired
+revision. REST and MCP cannot bypass this checkpoint.
 
 ## Permission or artifact errors
 

@@ -96,6 +96,23 @@ interactive terminal disables echo while reading a secret question. Answering
 anything other than `y` or `yes` leaves profile history unchanged. Machine
 automation may use `--config-json` as the explicit advanced bypass.
 
+## Stale-option run repair
+
+`poolctl run resume <run-id>` inspects a persisted checkpoint before changing
+run state. For `stale_remote_config`, it verifies the checkpoint against the
+immutable profile revision and current run snapshot, refreshes the recorded
+`optionSource`, and asks only the recorded question. The mode can be selected
+interactively or supplied as `--repair-mode run-only|new-revision`.
+
+A confirmed run-only repair updates only the run's `config` subtree. A
+confirmed new-revision repair also creates and selects a new immutable profile
+revision while retaining the original. Both paths use checkpoint and run
+config compare-and-swap, clear the checkpoint, write a sanitized event, and
+return the run to `preflight` atomically. Declining leaves the paused run,
+checkpoint, run config, and profile history unchanged. Authenticated REST and
+MCP resume operations return a conflict for runs that require this interactive
+repair.
+
 ## Mail-register profile
 
 `mailRegister` fields are:

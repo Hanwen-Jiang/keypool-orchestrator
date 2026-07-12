@@ -106,7 +106,7 @@ func (service *Service) CreateJobWithStatus(
 		created = affected == 1
 		if err := scanJob(transaction.QueryRowContext(ctx, `
 			SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
-			       resolved_config_json, created_at, updated_at
+			       resolved_config_json, checkpoint_json, created_at, updated_at
 			FROM jobs
 			WHERE idempotency_key = ?`, desired.IdempotencyKey), &stored); err != nil {
 			return fmt.Errorf("load idempotent job: %w", err)
@@ -130,7 +130,7 @@ func (service *Service) GetJob(ctx context.Context, jobID string) (Job, error) {
 	var job Job
 	if err := scanJob(service.repository.database.QueryRowContext(ctx, `
 		SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
-		       resolved_config_json, created_at, updated_at
+		       resolved_config_json, checkpoint_json, created_at, updated_at
 		FROM jobs
 		WHERE id = ?`, jobID), &job); err != nil {
 		return Job{}, fmt.Errorf("get job %q: %w", jobID, err)
@@ -141,7 +141,7 @@ func (service *Service) GetJob(ctx context.Context, jobID string) (Job, error) {
 func (service *Service) ListNonterminalJobs(ctx context.Context) ([]Job, error) {
 	rows, err := service.repository.database.QueryContext(ctx, `
 		SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
-		       resolved_config_json, created_at, updated_at
+		       resolved_config_json, checkpoint_json, created_at, updated_at
 		FROM jobs
 		WHERE state NOT IN ('succeeded', 'failed', 'cancelled')
 		ORDER BY created_at, id`)
@@ -302,6 +302,46 @@ func (service *Service) FinishAttempt(
 }
 
 func (service *Service) Transition(ctx context.Context, input TransitionInput) (Job, Event, error) {
+	return service.transition(ctx, input, nil)
+}
+
+func (service *Service) PauseWithCheckpoint(
+	ctx context.Context,
+	input TransitionInput,
+	checkpoint map[string]any,
+) (Job, Event, error) {
+	if input.Target != workflow.StatePaused ||
+		(input.Category != workflow.ErrorStaleRemoteConfig && input.Category != workflow.ErrorManualRequired) {
+		return Job{}, Event{}, fmt.Errorf("checkpoint pause requires a resumable category and paused target")
+	}
+	if len(checkpoint) == 0 {
+		return Job{}, Event{}, fmt.Errorf("checkpoint pause requires checkpoint data")
+	}
+	for _, field := range []string{"profileValues", "runValues"} {
+		configured, exists := checkpoint[field]
+		if !exists {
+			continue
+		}
+		values, ok := configured.(map[string]any)
+		if !ok {
+			return Job{}, Event{}, fmt.Errorf("job checkpoint %s must be a configuration object", field)
+		}
+		if err := profiles.ValidatePersistentConfig(values); err != nil {
+			return Job{}, Event{}, fmt.Errorf("validate job checkpoint %s: %w", field, err)
+		}
+	}
+	checkpointJSON, err := canonicalObject(checkpoint)
+	if err != nil {
+		return Job{}, Event{}, err
+	}
+	return service.transition(ctx, input, &checkpointJSON)
+}
+
+func (service *Service) transition(
+	ctx context.Context,
+	input TransitionInput,
+	checkpointJSON *string,
+) (Job, Event, error) {
 	if _, err := service.machine.Transition(input.Expected, input.Target); err != nil {
 		return Job{}, Event{}, err
 	}
@@ -357,16 +397,23 @@ func (service *Service) Transition(ctx context.Context, input TransitionInput) (
 		if input.Target.Terminal() {
 			terminalAt = now
 		}
-		result, err := transaction.ExecContext(ctx, `
-			UPDATE jobs
-			SET state = ?, updated_at = ?, terminal_at = ?
-			WHERE id = ? AND state = ?`,
-			input.Target,
-			now,
-			terminalAt,
-			input.JobID,
-			input.Expected,
-		)
+		var result sql.Result
+		var err error
+		if checkpointJSON == nil {
+			result, err = transaction.ExecContext(ctx, `
+				UPDATE jobs
+				SET state = ?, updated_at = ?, terminal_at = ?
+				WHERE id = ? AND state = ?`,
+				input.Target, now, terminalAt, input.JobID, input.Expected,
+			)
+		} else {
+			result, err = transaction.ExecContext(ctx, `
+				UPDATE jobs
+				SET state = ?, checkpoint_json = ?, updated_at = ?, terminal_at = ?
+				WHERE id = ? AND state = ?`,
+				input.Target, *checkpointJSON, now, terminalAt, input.JobID, input.Expected,
+			)
+		}
 		if err != nil {
 			return fmt.Errorf("compare-and-swap job transition: %w", err)
 		}
@@ -404,7 +451,7 @@ func (service *Service) Transition(ctx context.Context, input TransitionInput) (
 		}
 		if err := scanJob(transaction.QueryRowContext(ctx, `
 			SELECT id, idempotency_key, protocol, job_type, profile_revision_id, state,
-			       resolved_config_json, created_at, updated_at
+			       resolved_config_json, checkpoint_json, created_at, updated_at
 			FROM jobs
 			WHERE id = ?`, input.JobID), &updated); err != nil {
 			return fmt.Errorf("load transitioned job: %w", err)

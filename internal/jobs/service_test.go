@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -304,6 +305,238 @@ func TestConcurrentAttemptStartsHaveOneWinner(t *testing.T) {
 	if winners != 1 || conflicts != contenders-1 {
 		t.Fatalf("attempt winners=%d conflicts=%d", winners, conflicts)
 	}
+}
+
+func TestPauseWithCheckpointPersistsStateEventAndCheckpointAtomically(t *testing.T) {
+	service, databaseHandle, _ := openJobsTestService(t)
+	ctx := context.Background()
+	job, err := service.CreateJob(ctx, CreateJobInput{
+		IdempotencyKey:    strings.Repeat("6", 64),
+		Protocol:          "mail-register",
+		JobType:           "acquire",
+		ProfileRevisionID: "profile-revision-fixture",
+		ResolvedConfig: map[string]any{
+			"targetId": "site-fixture",
+			"config": map[string]any{
+				"protocol": "mail-register",
+				"sinks": map[string]any{
+					"panel": map[string]any{"destination_group": "group-old"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create checkpoint job: %v", err)
+	}
+	attempt, err := service.StartAttempt(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("start checkpoint attempt: %v", err)
+	}
+	job, _, err = service.Transition(ctx, TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StateQueued, Target: workflow.StatePreflight,
+		Stage: "run.preflight", Severity: EventSeverityInfo,
+		Message: "preflight started", Payload: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("enter checkpoint preflight: %v", err)
+	}
+	checkpoint := map[string]any{
+		"category": "stale_remote_config",
+		"nodeId":   "sinks.panel.destination_group",
+	}
+
+	paused, event, err := service.PauseWithCheckpoint(ctx, TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: job.State, Target: workflow.StatePaused,
+		Stage: "preflight.stale_option", Severity: EventSeverityWarn,
+		Category: workflow.ErrorStaleRemoteConfig,
+		Message:  "remote option requires repair",
+		Payload:  map[string]any{"nodeId": "sinks.panel.destination_group"},
+	}, checkpoint)
+	if err != nil {
+		t.Fatalf("pause with checkpoint: %v", err)
+	}
+	if paused.State != workflow.StatePaused || event.Category != workflow.ErrorStaleRemoteConfig {
+		t.Fatalf("paused job=%#v event=%#v", paused, event)
+	}
+	wantCheckpoint := `{"category":"stale_remote_config","nodeId":"sinks.panel.destination_group"}`
+	if paused.CheckpointJSON != wantCheckpoint {
+		t.Fatalf("paused checkpoint=%s want %s", paused.CheckpointJSON, wantCheckpoint)
+	}
+	reloaded, err := service.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("reload checkpoint job: %v", err)
+	}
+	if reloaded.CheckpointJSON != wantCheckpoint {
+		t.Fatalf("reloaded checkpoint=%s", reloaded.CheckpointJSON)
+	}
+	var state, storedCheckpoint string
+	if err := databaseHandle.QueryRowContext(ctx, `
+		SELECT state, checkpoint_json FROM jobs WHERE id = ?`, job.ID,
+	).Scan(&state, &storedCheckpoint); err != nil {
+		t.Fatalf("query persisted checkpoint: %v", err)
+	}
+	if state != string(workflow.StatePaused) || storedCheckpoint != wantCheckpoint {
+		t.Fatalf("stored state=%q checkpoint=%s", state, storedCheckpoint)
+	}
+}
+
+func TestApplyCheckpointRepairReplacesOnlyRunConfigAndClearsCheckpointAtomically(t *testing.T) {
+	service, _, _ := openJobsTestService(t)
+	ctx := context.Background()
+	job, err := service.CreateJob(ctx, CreateJobInput{
+		IdempotencyKey:    strings.Repeat("7", 64),
+		Protocol:          "mail-register",
+		JobType:           "acquire",
+		ProfileRevisionID: "profile-revision-fixture",
+		ResolvedConfig: map[string]any{
+			"targetId": "site-fixture",
+			"config": map[string]any{
+				"protocol": "mail-register",
+				"sinks": map[string]any{
+					"panel": map[string]any{
+						"destination_group": "group-old",
+						"priority":          10,
+					},
+				},
+			},
+			"trigger": map[string]any{"source": "manual-cli"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create repairable job: %v", err)
+	}
+	attempt, err := service.StartAttempt(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("start repairable attempt: %v", err)
+	}
+	job, _, err = service.Transition(ctx, TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StateQueued, Target: workflow.StatePreflight,
+		Stage: "run.preflight", Severity: EventSeverityInfo,
+		Message: "preflight started", Payload: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("enter repairable preflight: %v", err)
+	}
+	job, _, err = service.PauseWithCheckpoint(ctx, TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: job.State, Target: workflow.StatePaused,
+		Stage: "preflight.stale_option", Severity: EventSeverityWarn,
+		Category: workflow.ErrorStaleRemoteConfig,
+		Message:  "remote option requires repair", Payload: map[string]any{},
+	}, map[string]any{
+		"category": "stale_remote_config",
+		"nodeId":   "sinks.panel.destination_group",
+	})
+	if err != nil {
+		t.Fatalf("pause repairable job: %v", err)
+	}
+	repairedConfig := map[string]any{
+		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"panel": map[string]any{
+				"destination_group": "group-new",
+				"priority":          10,
+			},
+		},
+	}
+	if _, _, err := service.ApplyCheckpointRepair(ctx, ApplyCheckpointRepairInput{
+		JobID:                  job.ID,
+		AttemptID:              attempt.ID,
+		ExpectedCheckpointJSON: job.CheckpointJSON,
+		ExpectedRunConfig: map[string]any{
+			"protocol": "mail-register",
+			"sinks": map[string]any{
+				"panel": map[string]any{
+					"destination_group": "group-concurrently-changed",
+					"priority":          10,
+				},
+			},
+		},
+		ProfileRevisionID:    job.ProfileRevisionID,
+		RunConfig:            repairedConfig,
+		Mode:                 "run-only",
+		OptionRevisionSHA256: strings.Repeat("8", 64),
+		Stage:                "cli.repair.resume",
+		Message:              "run repaired through poolctl",
+	}); !errors.Is(err, ErrCheckpointConflict) {
+		t.Fatalf("stale run-config CAS error=%v", err)
+	}
+	stillPaused, err := service.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("reload rejected checkpoint repair: %v", err)
+	}
+	if stillPaused.State != workflow.StatePaused || stillPaused.CheckpointJSON != job.CheckpointJSON {
+		t.Fatalf("rejected checkpoint repair changed job=%#v", stillPaused)
+	}
+
+	resumed, event, err := service.ApplyCheckpointRepair(ctx, ApplyCheckpointRepairInput{
+		JobID:                  job.ID,
+		AttemptID:              attempt.ID,
+		ExpectedCheckpointJSON: job.CheckpointJSON,
+		ExpectedRunConfig: map[string]any{
+			"protocol": "mail-register",
+			"sinks": map[string]any{
+				"panel": map[string]any{
+					"destination_group": "group-old",
+					"priority":          10,
+				},
+			},
+		},
+		ProfileRevisionID:    job.ProfileRevisionID,
+		RunConfig:            repairedConfig,
+		Mode:                 "run-only",
+		OptionRevisionSHA256: strings.Repeat("8", 64),
+		Stage:                "cli.repair.resume",
+		Message:              "run repaired through poolctl",
+	})
+	if err != nil {
+		t.Fatalf("apply checkpoint repair: %v", err)
+	}
+	if resumed.State != workflow.StatePreflight || resumed.CheckpointJSON != "" ||
+		resumed.ProfileRevisionID != job.ProfileRevisionID {
+		t.Fatalf("resumed checkpoint job=%#v", resumed)
+	}
+	if event.Stage != "cli.repair.resume" || event.Sequence != 3 {
+		t.Fatalf("repair event=%#v", event)
+	}
+	var resolved map[string]any
+	if err := json.Unmarshal([]byte(resumed.ResolvedConfigJSON), &resolved); err != nil {
+		t.Fatalf("decode repaired run config: %v", err)
+	}
+	if resolved["targetId"] != "site-fixture" {
+		t.Fatalf("repair changed target metadata: %#v", resolved)
+	}
+	trigger, _ := resolved["trigger"].(map[string]any)
+	if trigger["source"] != "manual-cli" {
+		t.Fatalf("repair changed trigger metadata: %#v", resolved)
+	}
+	config, _ := resolved["config"].(map[string]any)
+	group, exists := lookupJobTestValue(config, "sinks.panel.destination_group")
+	if !exists || group != "group-new" {
+		t.Fatalf("repaired destination group=%#v exists=%t config=%#v", group, exists, config)
+	}
+	priority, exists := lookupJobTestValue(config, "sinks.panel.priority")
+	if !exists || priority != float64(10) {
+		t.Fatalf("repair changed unrelated priority=%#v exists=%t", priority, exists)
+	}
+}
+
+func lookupJobTestValue(values map[string]any, path string) (any, bool) {
+	var current any = values
+	for _, segment := range strings.Split(path, ".") {
+		object, ok := current.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		current, ok = object[segment]
+		if !ok {
+			return nil, false
+		}
+	}
+	return current, true
 }
 
 func openJobsTestService(t *testing.T) (*Service, *sql.DB, *manualClock) {

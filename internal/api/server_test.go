@@ -184,6 +184,72 @@ func TestServerResumesPausedRunAndEnforcesBodyLimit(t *testing.T) {
 	}
 }
 
+func TestServerRefusesToBypassPersistedStaleOptionCheckpoint(t *testing.T) {
+	server, databaseHandle, authValue, revisionID := openAPITestServer(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{
+		Now: func() time.Time { return apiTestTime },
+	})
+	job, err := jobService.CreateJob(context.Background(), jobs.CreateJobInput{
+		IdempotencyKey:    strings.Repeat("c", 64),
+		Protocol:          "mail-register",
+		JobType:           "acquire",
+		ProfileRevisionID: revisionID,
+		ResolvedConfig: map[string]any{
+			"config": map[string]any{"protocol": "mail-register"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create checkpoint API job: %v", err)
+	}
+	attempt, err := jobService.StartAttempt(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("start checkpoint API attempt: %v", err)
+	}
+	job, _, err = jobService.Transition(context.Background(), jobs.TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StateQueued, Target: workflow.StatePreflight,
+		Stage: "fixture.preflight", Severity: jobs.EventSeverityInfo,
+		Message: "fixture preflight", Payload: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("enter checkpoint API preflight: %v", err)
+	}
+	job, _, err = jobService.PauseWithCheckpoint(context.Background(), jobs.TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: workflow.StatePreflight, Target: workflow.StatePaused,
+		Stage: "fixture.stale_option", Severity: jobs.EventSeverityWarn,
+		Category: workflow.ErrorStaleRemoteConfig,
+		Message:  "fixture stale option", Payload: map[string]any{},
+	}, map[string]any{
+		"category": "stale_remote_config",
+		"nodeId":   "sinks.panel.destination_group",
+	})
+	if err != nil {
+		t.Fatalf("pause checkpoint API job: %v", err)
+	}
+
+	response := performAPIRequest(
+		t,
+		server,
+		http.MethodPost,
+		"/v1/runs/"+job.ID+"/resume",
+		nil,
+		"Bearer "+authValue,
+		"",
+	)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "run_requires_interactive_repair") {
+		t.Fatalf("checkpoint resume status=%d body=%s", response.Code, response.Body.String())
+	}
+	reloaded, err := jobService.GetJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("reload checkpoint API job: %v", err)
+	}
+	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON == "" {
+		t.Fatalf("API bypass changed checkpoint job=%#v", reloaded)
+	}
+}
+
 func openAPITestServer(t *testing.T) (*Server, *sql.DB, string, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "api.db")

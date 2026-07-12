@@ -11,18 +11,27 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 	"github.com/spf13/cobra"
 )
 
 type runResult struct {
-	ID                string         `json:"id"`
-	State             workflow.State `json:"state"`
-	Protocol          string         `json:"protocol"`
-	JobType           string         `json:"jobType"`
-	ProfileRevisionID string         `json:"profileRevisionId"`
-	CreatedAt         string         `json:"createdAt"`
-	UpdatedAt         string         `json:"updatedAt"`
+	ID                string               `json:"id"`
+	State             workflow.State       `json:"state"`
+	Protocol          string               `json:"protocol"`
+	JobType           string               `json:"jobType"`
+	ProfileRevisionID string               `json:"profileRevisionId"`
+	CreatedAt         string               `json:"createdAt"`
+	UpdatedAt         string               `json:"updatedAt"`
+	Repair            *runRepairProjection `json:"repair,omitempty"`
+}
+
+type runRepairProjection struct {
+	Mode                 wizard.RepairMode `json:"mode"`
+	Confirmed            bool              `json:"confirmed"`
+	NodeID               string            `json:"nodeId"`
+	OptionRevisionSHA256 string            `json:"optionRevisionSha256,omitempty"`
 }
 
 func (app *application) newRunCommand() *cobra.Command {
@@ -132,7 +141,8 @@ func resolveRunDefaults(config map[string]any, targetID, jobType string) (string
 }
 
 func (app *application) newRunResumeCommand() *cobra.Command {
-	return &cobra.Command{
+	var repairMode string
+	command := &cobra.Command{
 		Use:   "resume <run-id>",
 		Short: "Resume a paused acquisition run",
 		Args:  cobra.ExactArgs(1),
@@ -149,6 +159,14 @@ func (app *application) newRunResumeCommand() *cobra.Command {
 			}
 			if job.State.Terminal() {
 				return fmt.Errorf("run %q is terminal in state %s", job.ID, job.State)
+			}
+			if job.CheckpointJSON != "" {
+				if job.State != workflow.StatePaused {
+					return fmt.Errorf("run %q has a checkpoint outside paused state", job.ID)
+				}
+				return app.repairPausedRun(
+					command.Context(), command.InOrStdin(), databaseHandle, service, job, repairMode,
+				)
 			}
 			if job.State == workflow.StatePaused {
 				attempt, err := service.LatestAttempt(command.Context(), job.ID)
@@ -173,6 +191,13 @@ func (app *application) newRunResumeCommand() *cobra.Command {
 			return app.writeResult(projectRun(job))
 		},
 	}
+	command.Flags().StringVar(
+		&repairMode,
+		"repair-mode",
+		"",
+		"stale-option repair mode: run-only or new-revision; prompted when omitted",
+	)
+	return command
 }
 
 func selectProfileRevision(

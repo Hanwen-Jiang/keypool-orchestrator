@@ -116,6 +116,7 @@ poolctl profile create --name example
 poolctl profile list --name example
 poolctl profile set-default example
 poolctl run --profile example
+poolctl run resume RUN_ID
 ```
 
 `profile create` starts the guided wizard by default. It lists installed
@@ -131,6 +132,14 @@ profile. The built-in Sub2API sink discovers live group IDs/names after its
 base URL and admin-key reference are entered, uses bounded HTTP, and refuses
 redirects. An installed adapter without a supported discovery implementation
 returns `unsupported_capability` instead of accepting a guessed value.
+
+When a run is paused with a persisted stale-option checkpoint, `run resume`
+refreshes that one option source and asks only for the replacement field. It
+offers a run-only override or a new immutable profile revision, shows the
+live ID/name diff, and applies nothing until explicit confirmation. Scripts
+may select the mode with `--repair-mode run-only` or
+`--repair-mode new-revision`. REST and MCP resume calls refuse to bypass an
+interactive repair checkpoint.
 
 Automation that already owns validated profile JSON can bypass the guided
 wizard explicitly:

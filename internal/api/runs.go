@@ -105,6 +105,10 @@ func (server *Server) handleResumeRun(writer http.ResponseWriter, request *http.
 		writeError(writer, http.StatusConflict, "run_is_terminal")
 		return
 	}
+	if job.CheckpointJSON != "" {
+		writeError(writer, http.StatusConflict, "run_requires_interactive_repair")
+		return
+	}
 	if job.State != workflow.StatePaused {
 		writeJSON(writer, http.StatusOK, projectRun(job))
 		return

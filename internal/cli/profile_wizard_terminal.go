@@ -12,13 +12,15 @@ import (
 	"time"
 
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"golang.org/x/term"
 )
 
 type terminalWizardIO struct {
-	reader    *bufio.Reader
-	inputFile *os.File
-	writer    io.Writer
+	reader             *bufio.Reader
+	inputFile          *os.File
+	writer             io.Writer
+	confirmationPrompt string
 }
 
 func newTerminalWizardIO(input io.Reader, writer io.Writer) *terminalWizardIO {
@@ -71,7 +73,11 @@ func (terminal *terminalWizardIO) Confirm(
 	if err != nil {
 		return false, fmt.Errorf("encode guided profile diff: %w", err)
 	}
-	_, _ = fmt.Fprintf(terminal.writer, "Profile changes:\n%s\nPersist this immutable revision? [y/N] ", encoded)
+	prompt := terminal.confirmationPrompt
+	if prompt == "" {
+		prompt = "Persist this immutable revision? [y/N] "
+	}
+	_, _ = fmt.Fprintf(terminal.writer, "Profile changes:\n%s\n%s", encoded, prompt)
 	answer, err := terminal.readAnswer(false)
 	if err != nil {
 		return false, err
@@ -81,6 +87,25 @@ func (terminal *terminalWizardIO) Confirm(
 		return true, nil
 	default:
 		return false, nil
+	}
+}
+
+func (terminal *terminalWizardIO) SelectRepairMode() (wizard.RepairMode, error) {
+	_, _ = fmt.Fprintln(terminal.writer, "Repair mode")
+	_, _ = fmt.Fprintln(terminal.writer, "  run-only: apply only to this run")
+	_, _ = fmt.Fprintln(terminal.writer, "  new-revision: create a new immutable profile revision")
+	_, _ = fmt.Fprint(terminal.writer, "> ")
+	answer, err := terminal.readAnswer(false)
+	if err != nil {
+		return "", err
+	}
+	switch wizard.RepairMode(strings.TrimSpace(answer)) {
+	case wizard.RepairRunOnly:
+		return wizard.RepairRunOnly, nil
+	case wizard.RepairNewRevision:
+		return wizard.RepairNewRevision, nil
+	default:
+		return "", fmt.Errorf("repair mode must be run-only or new-revision")
 	}
 }
 

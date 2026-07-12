@@ -202,6 +202,9 @@ func (operator *DatabaseRunOperator) Resume(ctx context.Context, runID string) (
 	if job.State.Terminal() {
 		return RunProjection{}, fmt.Errorf("run %q is terminal", runID)
 	}
+	if job.CheckpointJSON != "" {
+		return RunProjection{}, fmt.Errorf("run %q requires interactive repair through poolctl", runID)
+	}
 	if job.State != workflow.StatePaused {
 		return projectRun(job), nil
 	}

@@ -16,6 +16,7 @@ var (
 	ErrStateConflict        = errors.New("job state conflict")
 	ErrActiveAttempt        = errors.New("job already has an active attempt")
 	ErrAttemptStateConflict = errors.New("attempt state conflict")
+	ErrCheckpointConflict   = errors.New("job checkpoint conflict")
 	ErrLeaseUnavailable     = errors.New("resource lease unavailable")
 	ErrLeaseNotOwned        = errors.New("resource lease is not owned by attempt")
 )
@@ -28,6 +29,7 @@ type Job struct {
 	ProfileRevisionID  string
 	State              workflow.State
 	ResolvedConfigJSON string
+	CheckpointJSON     string
 	CreatedAt          string
 	UpdatedAt          string
 }
@@ -153,6 +155,19 @@ type RecordEventInput struct {
 	Payload   map[string]any
 }
 
+type ApplyCheckpointRepairInput struct {
+	JobID                  string
+	AttemptID              string
+	ExpectedCheckpointJSON string
+	ExpectedRunConfig      map[string]any
+	ProfileRevisionID      string
+	RunConfig              map[string]any
+	Mode                   string
+	OptionRevisionSHA256   string
+	Stage                  string
+	Message                string
+}
+
 type AcquireLeaseInput struct {
 	ID             string
 	ResourceType   string
@@ -183,6 +198,7 @@ type rowScanner interface {
 
 func scanJob(row rowScanner, job *Job) error {
 	var state string
+	var checkpointJSON sql.NullString
 	if err := row.Scan(
 		&job.ID,
 		&job.IdempotencyKey,
@@ -191,12 +207,14 @@ func scanJob(row rowScanner, job *Job) error {
 		&job.ProfileRevisionID,
 		&state,
 		&job.ResolvedConfigJSON,
+		&checkpointJSON,
 		&job.CreatedAt,
 		&job.UpdatedAt,
 	); err != nil {
 		return err
 	}
 	job.State = workflow.State(state)
+	job.CheckpointJSON = checkpointJSON.String
 	return nil
 }
 
