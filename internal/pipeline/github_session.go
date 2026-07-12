@@ -106,7 +106,10 @@ func (runner *Runner) runGitHubSessionProduction(
 		RunDirectory:      runDirectory,
 		Updates:           result.ResourceUpdates,
 	}); err != nil {
-		return daemon.AcquisitionResult{}, fmt.Errorf("persist GitHub session resource: %w", err)
+		return daemon.AcquisitionResult{}, fmt.Errorf(
+			"persist GitHub session resource: %w",
+			resourceApplyFailure(err),
+		)
 	}
 	return daemon.AcquisitionResult{ResourceOnly: true}, nil
 }

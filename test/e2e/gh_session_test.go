@@ -246,4 +246,49 @@ func TestGitHubSessionProductionAndOAuthConsumptionRemainIndependent(t *testing.
 			t.Fatalf("persisted GitHub pipeline data contains forbidden value %q", forbidden)
 		}
 	}
+
+	duplicateProduction, err := triggerService.Trigger(context.Background(), scheduler.TriggerRequest{
+		ProfileRevisionID: productionRevision.ID,
+		TargetID:          "github-session-stock",
+		Protocol:          "gh-session",
+		JobType:           "github.session.produce",
+		TriggerKey:        "github-production-e2e-duplicate-trigger",
+		Source:            "manual-cli",
+	})
+	if err != nil {
+		t.Fatalf("trigger duplicate GitHub session production: %v", err)
+	}
+	if err := controller.RunJob(context.Background(), duplicateProduction.JobID); err != nil {
+		t.Fatalf("record duplicate GitHub session as a job-scoped failure: %v", err)
+	}
+	assertJobState(t, databaseHandle, duplicateProduction.JobID, workflow.StateFailed)
+	assertLatestAttemptFailure(
+		t,
+		databaseHandle,
+		duplicateProduction.JobID,
+		workflow.ErrorFatal,
+	)
+	assertTableCount(t, databaseHandle, "resources", 1)
+	assertTableCount(t, databaseHandle, "credentials", 1)
+	assertTableCount(t, databaseHandle, "sink_deliveries", 1)
+
+	duplicateOAuth, err := triggerService.Trigger(context.Background(), scheduler.TriggerRequest{
+		ProfileRevisionID: oauthRevision.ID,
+		TargetID:          "fixture-site",
+		Protocol:          "gh-session",
+		JobType:           "site.oauth.consume",
+		TriggerKey:        "github-oauth-e2e-duplicate-trigger",
+		Source:            "manual-cli",
+	})
+	if err != nil {
+		t.Fatalf("trigger duplicate OAuth consumption: %v", err)
+	}
+	if err := oauthController.RunJob(context.Background(), duplicateOAuth.JobID); err != nil {
+		t.Fatalf("record duplicate OAuth credential as a job-scoped failure: %v", err)
+	}
+	assertJobState(t, databaseHandle, duplicateOAuth.JobID, workflow.StateFailed)
+	assertLatestAttemptFailure(t, databaseHandle, duplicateOAuth.JobID, workflow.ErrorFatal)
+	assertTableCount(t, databaseHandle, "resources", 1)
+	assertTableCount(t, databaseHandle, "credentials", 1)
+	assertTableCount(t, databaseHandle, "sink_deliveries", 1)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 )
+
+var ErrCreateConflict = errors.New("resource create conflict")
 
 type StoreOptions struct {
 	Now func() time.Time
@@ -102,7 +105,11 @@ func (store *Store) Apply(ctx context.Context, input ApplyInput) ([]Resource, er
 					stored.SourceAttemptID != desired.SourceAttemptID ||
 					stored.ProfileRevisionID != desired.ProfileRevisionID ||
 					stored.QuarantinedAt != "" || stored.ReleasedAt != "" {
-					return fmt.Errorf("resource %q create conflicts with persisted content", desired.ID)
+					return fmt.Errorf(
+						"%w: resource %q conflicts with persisted content",
+						ErrCreateConflict,
+						desired.ID,
+					)
 				}
 			case "update":
 				var err error

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -202,6 +203,16 @@ func (runner *Runner) Run(
 			job.JobType,
 		)
 	}
+}
+
+func resourceApplyFailure(err error) error {
+	if errors.Is(err, resources.ErrCreateConflict) {
+		return &workflow.TypedError{
+			Category: workflow.ErrorFatal,
+			Message:  "worker resource conflicts with persisted state",
+		}
+	}
+	return err
 }
 
 func (runner *Runner) stageDirectory(jobID, attemptID, stage string) (string, error) {

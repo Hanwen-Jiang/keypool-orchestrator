@@ -187,7 +187,10 @@ func (runner *Runner) runGitHubSessionProductionLive(
 			RunDirectory: runDirectory, Updates: result.ResourceUpdates,
 		})
 		if err != nil {
-			return daemon.AcquisitionResult{}, fmt.Errorf("persist live GitHub session resource: %w", err)
+			return daemon.AcquisitionResult{}, fmt.Errorf(
+				"persist live GitHub session resource: %w",
+				resourceApplyFailure(err),
+			)
 		}
 	}
 	if result.Status == "succeeded" {

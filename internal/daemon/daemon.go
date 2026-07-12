@@ -257,6 +257,12 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 			return err
 		}
 		if _, _, err := daemon.outbox.EnqueueBatchWith(ctx, batch, nil); err != nil {
+			if errors.Is(err, sinks.ErrOutboxIdempotencyConflict) {
+				return daemon.handleAcquisitionError(ctx, job, attempt, &workflow.TypedError{
+					Category: workflow.ErrorFatal,
+					Message:  "acquisition output conflicts with persisted state",
+				})
+			}
 			return fmt.Errorf("commit acquisition result: %w", err)
 		}
 		if _, err := daemon.jobs.FinishAttempt(

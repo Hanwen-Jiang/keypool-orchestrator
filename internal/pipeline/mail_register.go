@@ -306,7 +306,10 @@ func (runner *Runner) runMailOTP(
 		RunDirectory:      otpDirectory,
 		Updates:           otpResult.ResourceUpdates,
 	}); err != nil {
-		return secrets.Reference{}, fmt.Errorf("persist mail OTP resources: %w", err)
+		return secrets.Reference{}, fmt.Errorf(
+			"persist mail OTP resources: %w",
+			resourceApplyFailure(err),
+		)
 	}
 	return otpReference, nil
 }

@@ -206,6 +206,50 @@ func TestMailRegisterPipelineSurvivesRestartWithoutDuplicateAcquisition(t *testi
 	if err != nil || job.ProfileRevisionID != revision.ID {
 		t.Fatalf("mail job immutable revision=%q want %q error=%v", job.ProfileRevisionID, revision.ID, err)
 	}
+
+	duplicate, err := triggerService.Trigger(context.Background(), scheduler.TriggerRequest{
+		ProfileRevisionID: revision.ID,
+		TargetID:          "fixture-new-api",
+		Protocol:          "mail-register",
+		JobType:           "site.register",
+		TriggerKey:        "mail-e2e-duplicate-message-trigger",
+		Source:            "manual-cli",
+	})
+	if err != nil {
+		t.Fatalf("trigger duplicate mail-register job: %v", err)
+	}
+	if err := restarted.RunJob(context.Background(), duplicate.JobID); err != nil {
+		t.Fatalf("record duplicate mail claim as a job-scoped failure: %v", err)
+	}
+	assertJobState(t, databaseHandle, duplicate.JobID, workflow.StateFailed)
+	assertLatestAttemptFailure(t, databaseHandle, duplicate.JobID, workflow.ErrorFatal)
+	if restartedRunner.Calls() != 1 {
+		t.Fatalf("duplicate mail acquisition calls=%d want 1", restartedRunner.Calls())
+	}
+	assertTableCount(t, databaseHandle, "credentials", 1)
+	assertTableCount(t, databaseHandle, "sink_deliveries", 1)
+	assertTableCount(t, databaseHandle, "resources", 1)
+}
+
+func assertLatestAttemptFailure(
+	t *testing.T,
+	databaseHandle *sql.DB,
+	jobID string,
+	wantCategory workflow.ErrorCategory,
+) {
+	t.Helper()
+	var state, category string
+	if err := databaseHandle.QueryRow(`
+		SELECT state, error_category
+		FROM attempts
+		WHERE job_id = ?
+		ORDER BY attempt_number DESC
+		LIMIT 1`, jobID).Scan(&state, &category); err != nil {
+		t.Fatalf("load latest attempt for %s: %v", jobID, err)
+	}
+	if state != string(jobs.AttemptStateFailed) || category != string(wantCategory) {
+		t.Fatalf("latest attempt state=%q category=%q want failed/%q", state, category, wantCategory)
+	}
 }
 
 func repositoryRoot(t *testing.T) string {
