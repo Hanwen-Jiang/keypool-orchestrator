@@ -21,6 +21,24 @@ func (function CommitterFunc) Commit(ctx context.Context, values map[string]any)
 	return function(ctx, values)
 }
 
+type OptionResolver interface {
+	Resolve(context.Context, string, map[string]any) (keyconfig.OptionSnapshot, error)
+}
+
+type OptionResolverFunc func(
+	context.Context,
+	string,
+	map[string]any,
+) (keyconfig.OptionSnapshot, error)
+
+func (function OptionResolverFunc) Resolve(
+	ctx context.Context,
+	source string,
+	values map[string]any,
+) (keyconfig.OptionSnapshot, error) {
+	return function(ctx, source, values)
+}
+
 type OptionRefresher interface {
 	Refresh(context.Context, string) (keyconfig.OptionSnapshot, error)
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 )
 
@@ -29,6 +30,12 @@ func (app *application) runProfileWizard(
 	schemaVersion string,
 ) error {
 	planner, err := newDatabaseProfilePlanner(commandContext, databaseHandle, app.now)
+	if err != nil {
+		return err
+	}
+	planner.optionResolver, err = newProfileOptionResolver(planner, profileOptionResolverOptions{
+		Now: app.now, SecretResolver: secrets.NewResolver(secrets.ResolverOptions{}),
+	})
 	if err != nil {
 		return err
 	}

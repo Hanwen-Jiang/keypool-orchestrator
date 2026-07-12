@@ -125,6 +125,13 @@ and creates the immutable revision only after explicit confirmation. Enter
 arrays and objects as JSON. Secret questions accept references and use
 non-echoing input on an interactive terminal.
 
+Remote manifest options are resolved only when their question is reached, so
+earlier connection fields are available without resolving secrets into the
+profile. The built-in Sub2API sink discovers live group IDs/names after its
+base URL and admin-key reference are entered, uses bounded HTTP, and refuses
+redirects. An installed adapter without a supported discovery implementation
+returns `unsupported_capability` instead of accepting a guessed value.
+
 Automation that already owns validated profile JSON can bypass the guided
 wizard explicitly:
 

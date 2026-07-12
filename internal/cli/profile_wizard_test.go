@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
@@ -176,6 +180,120 @@ func TestProfileWizardDeclineLeavesNoRevisionOrSecretOutput(t *testing.T) {
 	}
 }
 
+func TestProfileWizardDiscoversSub2APIGroupAfterConnectionAnswers(t *testing.T) {
+	const adminValue = "FIXTURE_GUIDED_PANEL_ADMIN_VALUE"
+	requestCount := 0
+	panel := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requestCount++
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/admin/groups" ||
+			request.URL.Query().Get("page_size") != "50" {
+			t.Errorf("group discovery request=%s %s", request.Method, request.URL.String())
+		}
+		if got := request.Header.Get("x-api-key"); got != adminValue {
+			t.Errorf("group discovery x-api-key=%q", got)
+		}
+		writer.Header().Set("content-type", "application/json")
+		_, _ = writer.Write([]byte(`{"data":{"items":[{"id":"group-live","name":"Live Team"}]}}`))
+	}))
+	defer panel.Close()
+
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+	installCatalogConnector(t, dataDirectory, "sink-sub2api", "sink")
+	secretPath := filepath.Join(t.TempDir(), "panel-admin")
+	if err := os.WriteFile(secretPath, []byte(adminValue), 0o600); err != nil {
+		t.Fatalf("write guided panel secret: %v", err)
+	}
+	adminReference := "file://" + filepath.ToSlash(secretPath)
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(sub2APIGuidedProfileAnswers(
+		adminReference, panel.URL, "group-live", "yes",
+	)))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-sub2api"})
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("execute Sub2API guided profile create: %v stderr=%s", err, stderr.String())
+	}
+	if requestCount != 1 {
+		t.Fatalf("Sub2API group discovery requests=%d", requestCount)
+	}
+	for _, output := range []string{stdout.String(), stderr.String()} {
+		if strings.Contains(output, adminValue) || strings.Contains(output, adminReference) {
+			t.Fatalf("Sub2API guided output leaked admin material: %s", output)
+		}
+	}
+	if !strings.Contains(stderr.String(), "group-live") ||
+		!strings.Contains(stderr.String(), "Live Team") ||
+		!strings.Contains(stderr.String(), "file://#") {
+		t.Fatalf("Sub2API guided diff omitted live/redacted evidence: %s", stderr.String())
+	}
+
+	var result profileResult
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &result); err != nil {
+		t.Fatalf("decode Sub2API guided result: %v output=%s", err, stdout.String())
+	}
+	config := replayProfileConfig(t, dataDirectory, result.RevisionID)
+	got, exists := keyconfig.Lookup(config, "sinks.sink-sub2api.destination_group")
+	if !exists || got != "group-live" {
+		t.Fatalf("persisted Sub2API destination group=%#v exists=%t", got, exists)
+	}
+}
+
+func TestProfileWizardRejectsSub2APIGroupDiscoveryRedirectWithoutPersisting(t *testing.T) {
+	redirectedRequests := 0
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		redirectedRequests++
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	sourceRequests := 0
+	source := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		sourceRequests++
+		http.Redirect(writer, request, target.URL+"/captured", http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+	installCatalogConnector(t, dataDirectory, "sink-sub2api", "sink")
+	secretPath := filepath.Join(t.TempDir(), "redirect-admin")
+	if err := os.WriteFile(secretPath, []byte("FIXTURE_REDIRECT_ADMIN_VALUE"), 0o600); err != nil {
+		t.Fatalf("write redirect panel secret: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(sub2APIGuidedProfileAnswers(
+		"file://"+filepath.ToSlash(secretPath),
+		source.URL,
+		"group-never-used",
+		"yes",
+	)))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-redirect"})
+	err := root.ExecuteContext(context.Background())
+	if err == nil {
+		t.Fatal("guided Sub2API option discovery accepted a redirect")
+	}
+	if sourceRequests != 1 || redirectedRequests != 0 {
+		t.Fatalf("redirect source requests=%d target requests=%d", sourceRequests, redirectedRequests)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("redirect failure wrote success output: %s", stdout.String())
+	}
+	assertProfileRevisionCount(t, dataDirectory, "guided-redirect", 0)
+}
+
 func installGuidedProfileFixtures(t *testing.T, dataDirectory string) {
 	t.Helper()
 	for _, fixture := range []struct {
@@ -253,6 +371,21 @@ func guidedConnectorManifest(id, kind, schema string, secretFields []string) str
 	}`
 }
 
+func installCatalogConnector(t *testing.T, dataDirectory, id, kind string) {
+	t.Helper()
+	manifest, err := catalogdata.Connector(id)
+	if err != nil {
+		t.Fatalf("load catalog connector %q: %v", id, err)
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("encode catalog connector %q: %v", id, err)
+	}
+	executeCLI(t, dataDirectory,
+		"connector", "add", kind, "--manifest-json", string(encoded),
+	)
+}
+
 func guidedProfileAnswers(dataDirectory, allocationEndpoint, confirmation string) string {
 	return strings.Join([]string{
 		"mail-register",
@@ -269,6 +402,84 @@ func guidedProfileAnswers(dataDirectory, allocationEndpoint, confirmation string
 		"guided-key",
 		confirmation,
 	}, "\n") + "\n"
+}
+
+func sub2APIGuidedProfileAnswers(
+	adminReference,
+	baseURL,
+	destinationGroup,
+	confirmation string,
+) string {
+	return strings.Join([]string{
+		"mail-register",
+		"mail-address-guided",
+		"mail-message-guided",
+		`["site-guided"]`,
+		`["sink-sub2api"]`,
+		"immediate",
+		"https://mail-address.guided.invalid/allocate",
+		"env://GUIDED_MAIL_TOKEN",
+		"https://mail-message.guided.invalid/messages",
+		"guided-{site}",
+		adminReference,
+		baseURL,
+		"",
+		destinationGroup,
+		"",
+		"",
+		"guided-panel-{site}",
+		"",
+		"",
+		"",
+		"",
+		"openai",
+		"guided-key",
+		confirmation,
+	}, "\n") + "\n"
+}
+
+func replayProfileConfig(t *testing.T, dataDirectory, revisionID string) map[string]any {
+	t.Helper()
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open guided profile database: %v", err)
+	}
+	defer databaseHandle.Close()
+	snapshot, err := profiles.NewService(
+		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{},
+	).Replay(context.Background(), revisionID, "v1")
+	if err != nil {
+		t.Fatalf("replay guided profile: %v", err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal([]byte(snapshot.ConfigJSON), &config); err != nil {
+		t.Fatalf("decode guided profile config: %v", err)
+	}
+	return config
+}
+
+func assertProfileRevisionCount(t *testing.T, dataDirectory, profileName string, want int) {
+	t.Helper()
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open profile database: %v", err)
+	}
+	defer databaseHandle.Close()
+	var count int
+	if err := databaseHandle.QueryRowContext(
+		context.Background(),
+		`SELECT COUNT(*) FROM profile_revisions WHERE profile_name = ?`,
+		profileName,
+	).Scan(&count); err != nil {
+		t.Fatalf("count profile revisions: %v", err)
+	}
+	if count != want {
+		t.Fatalf("profile %q revision count=%d want %d", profileName, count, want)
+	}
 }
 
 func quoted(value string) string {

@@ -8,8 +8,9 @@ import (
 )
 
 type Plan struct {
-	Questions []keyconfig.Question
-	Snapshots map[string]keyconfig.OptionSnapshot
+	Questions      []keyconfig.Question
+	Snapshots      map[string]keyconfig.OptionSnapshot
+	OptionResolver OptionResolver
 }
 
 type GuidedPlanner interface {
@@ -88,6 +89,27 @@ func collectPlan(
 		var snapshot *keyconfig.OptionSnapshot
 		if question.OptionSource != "" {
 			configured, ok := snapshots[question.OptionSource]
+			if !ok && plan.OptionResolver != nil {
+				resolverValues, err := keyconfig.CloneValues(values)
+				if err != nil {
+					return nil, nil, err
+				}
+				configured, err = plan.OptionResolver.Resolve(
+					ctx, question.OptionSource, resolverValues,
+				)
+				if err != nil {
+					return nil, nil, fmt.Errorf(
+						"resolve wizard option snapshot %q: %w",
+						question.OptionSource,
+						err,
+					)
+				}
+				if err := keyconfig.ValidateOptionSnapshot(configured, question.OptionSource); err != nil {
+					return nil, nil, err
+				}
+				snapshots[question.OptionSource] = configured
+				ok = true
+			}
 			if !ok {
 				return nil, nil, fmt.Errorf(
 					"wizard question %q requires option snapshot %q",

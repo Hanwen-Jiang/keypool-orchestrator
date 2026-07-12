@@ -93,6 +93,91 @@ func TestEngineRejectsAnswerOutsideRemoteOptionSnapshot(t *testing.T) {
 	}
 }
 
+func TestGuidedEngineResolvesMissingOptionsFromPriorAnswersOnce(t *testing.T) {
+	const source = "sinks.panel.groups"
+	now := time.Date(2026, 7, 12, 9, 30, 0, 0, time.UTC)
+	resolverCalls := 0
+	input := &scriptedIO{
+		answers: map[string]any{
+			"sinks.panel.base_url":          "https://panel.example.invalid",
+			"sinks.panel.admin_key_ref":     "env://FIXTURE_PANEL_ADMIN",
+			"sinks.panel.destination_group": "group-live",
+			"sinks.panel.fallback_group":    "group-live",
+		},
+		confirmed: true,
+	}
+	planner := staticGuidedPlanner{expanded: Plan{
+		Questions: []keyconfig.Question{
+			{ID: "sinks.panel.base_url", Type: "string", Required: true},
+			{ID: "sinks.panel.admin_key_ref", Type: "string", Required: true, Secret: true},
+			{ID: "sinks.panel.destination_group", Type: "string", Required: true, OptionSource: source},
+			{ID: "sinks.panel.fallback_group", Type: "string", Required: true, OptionSource: source},
+		},
+		OptionResolver: OptionResolverFunc(func(
+			_ context.Context,
+			requestedSource string,
+			values map[string]any,
+		) (keyconfig.OptionSnapshot, error) {
+			resolverCalls++
+			if requestedSource != source {
+				t.Fatalf("resolver source=%q want %q", requestedSource, source)
+			}
+			for path, want := range map[string]any{
+				"sinks.panel.base_url":      "https://panel.example.invalid",
+				"sinks.panel.admin_key_ref": "env://FIXTURE_PANEL_ADMIN",
+			} {
+				got, exists := keyconfig.Lookup(values, path)
+				if !exists || got != want {
+					t.Fatalf("resolver values %s=%#v exists=%t want %#v", path, got, exists, want)
+				}
+			}
+			if _, exists := keyconfig.Lookup(values, "sinks.panel.destination_group"); exists {
+				t.Fatalf("resolver received future answer: %#v", values)
+			}
+			return keyconfig.OptionSnapshot{
+				Source: source, RevisionSHA256: strings.Repeat("e", 64), FetchedAt: now,
+				Options: []keyconfig.Option{{ID: "group-live", Name: "Live Group"}},
+			}, nil
+		}),
+	}}
+	committer := &recordingCommitter{}
+
+	result, err := (GuidedEngine{
+		Planner: planner, IO: input, Committer: committer,
+	}).Run(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("run guided option discovery: %v", err)
+	}
+	if !result.Confirmed || resolverCalls != 1 || committer.calls != 1 {
+		t.Fatalf("result=%#v resolverCalls=%d commits=%d", result, resolverCalls, committer.calls)
+	}
+	for _, questionID := range []string{
+		"sinks.panel.destination_group", "sinks.panel.fallback_group",
+	} {
+		snapshot, exists := input.snapshots[questionID]
+		if !exists || snapshot.Source != source || len(snapshot.Options) != 1 || snapshot.Options[0].Name != "Live Group" {
+			t.Fatalf("question %q snapshot=%#v exists=%t", questionID, snapshot, exists)
+		}
+	}
+}
+
+type staticGuidedPlanner struct {
+	selection Plan
+	expanded  Plan
+}
+
+func (planner staticGuidedPlanner) Selection(context.Context) (Plan, error) {
+	return planner.selection, nil
+}
+
+func (planner staticGuidedPlanner) Expand(context.Context, map[string]any) (Plan, error) {
+	return planner.expanded, nil
+}
+
+func (staticGuidedPlanner) Validate(context.Context, map[string]any) error {
+	return nil
+}
+
 type scriptedIO struct {
 	answers      map[string]any
 	confirmed    bool

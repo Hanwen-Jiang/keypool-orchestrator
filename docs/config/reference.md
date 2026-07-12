@@ -82,6 +82,14 @@ are parsed into their JSON types. Each selected configuration subtree is
 validated against its original manifest JSON Schema with format assertions;
 external schema references are rejected rather than fetched.
 
+For a missing manifest `optionSource`, the wizard resolves a snapshot just
+before asking that question and caches it for later questions using the same
+source. Built-in Sub2API group discovery therefore runs only after that sink's
+`base_url` and `admin_key_ref` answers exist. Secret values are resolved for
+the request only; the HTTP client has a 10-second ceiling and does not follow
+redirects. Site group/model sources without an installed production discovery
+adapter fail with `unsupported_capability` rather than becoming free text.
+
 Before persistence, the CLI writes one complete diff to stderr. Secret
 references appear only as their scheme plus a stable fingerprint, and an
 interactive terminal disables echo while reading a secret question. Answering

@@ -32,11 +32,12 @@ type installedProfileSite struct {
 }
 
 type databaseProfilePlanner struct {
-	now        func() time.Time
-	connectors map[string]installedProfileConnector
-	sites      map[string]installedProfileSite
-	byKind     map[string][]keyconfig.Option
-	validation []keyconfig.Contribution
+	now            func() time.Time
+	connectors     map[string]installedProfileConnector
+	sites          map[string]installedProfileSite
+	byKind         map[string][]keyconfig.Option
+	validation     []keyconfig.Contribution
+	optionResolver wizard.OptionResolver
 }
 
 func newDatabaseProfilePlanner(
@@ -284,7 +285,7 @@ func (planner *databaseProfilePlanner) Expand(
 		}
 	}
 	planner.validation = validation
-	return wizard.Plan{Questions: filtered}, nil
+	return wizard.Plan{Questions: filtered, OptionResolver: planner.optionResolver}, nil
 }
 
 func (planner *databaseProfilePlanner) Validate(_ context.Context, values map[string]any) error {
