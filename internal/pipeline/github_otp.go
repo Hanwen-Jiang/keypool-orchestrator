@@ -143,6 +143,7 @@ func runWithGitHubOTPBroker(
 	server, err := attemptbroker.Start(ctx, attemptbroker.Options{
 		RunDirectory: input.RunDirectory,
 		IdentityRef:  input.IdentityRef,
+		Purpose:      input.Purpose,
 		Deadline:     input.Deadline,
 		Random:       input.Random,
 		Redactor:     redactor,
