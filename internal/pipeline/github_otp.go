@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -99,6 +100,7 @@ type GitHubOTPBrokerInput struct {
 	ApplyUpdates           OTPUpdateApplier
 	ChallengeProvider      ChallengeProvider
 	BrowserProxy           BrowserProxyBinding
+	InitialRuntimeSecrets  map[string][]byte
 }
 
 type OTPDispatch func(context.Context, map[string][]byte) error
@@ -123,6 +125,29 @@ func runWithGitHubOTPBroker(
 	if redactor == nil {
 		redactor = secrets.NewRedactor()
 	}
+	defer func() {
+		for name, value := range input.InitialRuntimeSecrets {
+			secrets.Wipe(value)
+			delete(input.InitialRuntimeSecrets, name)
+		}
+	}()
+	runtimeSecrets := make(map[string][]byte, len(input.InitialRuntimeSecrets)+3)
+	if len(input.InitialRuntimeSecrets) > 1 {
+		return ErrOTPProviderFailed
+	}
+	for name, value := range input.InitialRuntimeSecrets {
+		if name != githubProxyInput || !validPinnedProxyURL(value) {
+			return ErrOTPProviderFailed
+		}
+		redactor.AddSecret(value)
+		runtimeSecrets[name] = value
+	}
+	defer func() {
+		for name, value := range runtimeSecrets {
+			secrets.Wipe(value)
+			delete(runtimeSecrets, name)
+		}
+	}()
 	challengeAttempt, err := prepareChallengeAttempt(ctx, input.ChallengeProvider, ChallengePrepareInput{
 		Mode: input.Mode, JobID: input.JobID, AttemptID: input.AttemptID,
 		ProfileRevisionID: input.ProfileRevisionID, ResolvedConfigJSON: input.ResolvedConfigJSON,
@@ -132,21 +157,31 @@ func runWithGitHubOTPBroker(
 	if err != nil {
 		return err
 	}
-	challengeRuntimeSecrets := map[string][]byte{}
 	if source, ok := challengeAttempt.(challengeRuntimeSecretSource); ok {
-		for name, value := range source.RuntimeSecrets() {
-			if name == "" || len(value) == 0 {
+		challengeRuntimeSecrets := source.RuntimeSecrets()
+		defer func() {
+			for name, value := range challengeRuntimeSecrets {
+				secrets.Wipe(value)
+				delete(challengeRuntimeSecrets, name)
+			}
+		}()
+		if len(challengeRuntimeSecrets) > 1 {
+			return ErrChallengeProviderFailed
+		}
+		for name, value := range challengeRuntimeSecrets {
+			if name != githubProxyInput || !validPinnedProxyURL(value) {
 				return ErrChallengeProviderFailed
 			}
-			challengeRuntimeSecrets[name] = value
+			if existing, duplicate := runtimeSecrets[name]; duplicate {
+				if !bytes.Equal(existing, value) {
+					return ErrChallengeProviderFailed
+				}
+				continue
+			}
+			redactor.AddSecret(value)
+			runtimeSecrets[name] = value
 		}
 	}
-	defer func() {
-		for name, value := range challengeRuntimeSecrets {
-			secrets.Wipe(value)
-			delete(challengeRuntimeSecrets, name)
-		}
-	}()
 	prepared, err := input.Provider.Prepare(ctx, OTPPrepareInput{
 		Mode: input.Mode, ProviderTask: input.ProviderTask,
 		Purpose: input.Purpose, JobID: input.JobID, AttemptID: input.AttemptID,
@@ -234,10 +269,6 @@ func runWithGitHubOTPBroker(
 		return ErrOTPProviderFailed
 	}
 	tokenInput := GitHubBrokerTokenInput()
-	runtimeSecrets := make(map[string][]byte, len(challengeRuntimeSecrets)+2)
-	for name, value := range challengeRuntimeSecrets {
-		runtimeSecrets[name] = value
-	}
 	runtimeSecrets[tokenInput] = token
 	if challengeAttempt != nil {
 		challengeToken := server.CapabilityTokenFor(attemptbroker.OperationChallengeSolve)
@@ -250,10 +281,6 @@ func runWithGitHubOTPBroker(
 	}
 	dispatchErr := dispatch(ctx, runtimeSecrets)
 	closeErr := server.Close()
-	for name, value := range runtimeSecrets {
-		secrets.Wipe(value)
-		delete(runtimeSecrets, name)
-	}
 	if dispatchErr != nil {
 		return dispatchErr
 	}

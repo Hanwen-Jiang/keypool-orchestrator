@@ -160,9 +160,10 @@ func TestConfiguredLocalChallengeProviderStartsLazilyWithExactBrowserProxy(t *te
 		ExpiresAt: time.Now().Add(time.Minute),
 	}
 	input := challengePrepareFixture(t, challengeProfileJSON(t, profile))
+	pinnedProxy := []byte(challengeFixtureProxyURL())
 	input.BrowserProxy = BrowserProxyBinding{
-		Policy: "required", Lease: lease,
-		SecretReference: challengeSecretReference(t, "env://FIXTURE_PROXY"),
+		Policy: "required", Lease: lease, PinnedURL: pinnedProxy,
+		SecretReference: challengeSecretReference(t, "env://MISSING_PINNED_PROXY"),
 	}
 	local := &recordingLocalChallengeSolver{}
 	startCalls := 0
@@ -201,7 +202,6 @@ func TestConfiguredLocalChallengeProviderStartsLazilyWithExactBrowserProxy(t *te
 			t.Fatalf("unadvertised local challenge failure=%#v", failure)
 		}
 	}
-	t.Setenv("FIXTURE_PROXY", "http://changed-after-browser-binding.invalid:9090")
 	solution, err := attempt.Solve(context.Background(), attemptbroker.ChallengeRequest{
 		IdentityRef: input.IdentityRef, Purpose: input.Purpose,
 		Challenge: attemptbroker.Challenge{

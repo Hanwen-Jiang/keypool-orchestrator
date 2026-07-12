@@ -50,13 +50,6 @@ func (runner *Runner) runGitHubSessionProductionLive(
 	if err != nil {
 		return daemon.AcquisitionResult{}, invalidGitHubProductionConfig()
 	}
-	var proxyReference secrets.Reference
-	if config.Browser.ProxySecretRef != "" {
-		proxyReference, err = secrets.ParseReference(config.Browser.ProxySecretRef)
-		if err != nil {
-			return daemon.AcquisitionResult{}, invalidGitHubProductionConfig()
-		}
-	}
 	reservationKey := identities.ReservationKey{
 		IdentityRef: config.SourceIdentityRef, Protocol: "gh-session",
 		OwnerJobID: job.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -101,14 +94,8 @@ func (runner *Runner) runGitHubSessionProductionLive(
 	if err := leaseExact("mailbox", config.MailboxResourceID); err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub mailbox: %w", err)
 	}
-	if config.Browser.ProxyResourceID != "" {
-		if err := leaseExact("proxy", config.Browser.ProxyResourceID); err != nil {
-			return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub proxy: %w", err)
-		}
-	}
 	contractLeases := make([]contracts.ResourceLease, 0, len(leased))
 	var mailboxLease contracts.ResourceLease
-	var browserProxyLease *contracts.ResourceLease
 	for _, item := range leased {
 		contractLease, err := workerLease(item.Lease)
 		if err != nil {
@@ -118,11 +105,19 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		if contractLease.ResourceType == "mailbox" {
 			mailboxLease = contractLease
 		}
-		if contractLease.ResourceType == "proxy" {
-			leaseCopy := contractLease
-			browserProxyLease = &leaseCopy
-		}
 	}
+	resolvedProxy, err := runner.acquireLiveGitHubProxy(
+		ctx, job, attempt, config.Browser, nil, "github-production", &leased, &contractLeases,
+	)
+	if err != nil {
+		return daemon.AcquisitionResult{}, fmt.Errorf("acquire live GitHub proxy: %w", err)
+	}
+	proxySucceeded := false
+	defer func() {
+		if err := resolvedProxy.release(ctx, runner.proxyManager, proxySucceeded); err != nil && runErr == nil {
+			runErr = fmt.Errorf("release live GitHub proxy: %w", err)
+		}
+	}()
 
 	runDirectory, err := runner.liveGitHubStageDirectory(job.ID, attempt.ID)
 	if err != nil {
@@ -130,22 +125,9 @@ func (runner *Runner) runGitHubSessionProductionLive(
 	}
 	deadline := runner.now().UTC().Add(2 * time.Minute)
 	sessionID := liveGitHubSessionID(job.ProfileRevisionID, config.SourceIdentityRef)
-	browserConfig := map[string]any{
-		"headless": config.Browser.Headless, "proxyPolicy": config.Browser.ProxyPolicy,
-	}
-	if config.Browser.Locale != "" {
-		browserConfig["locale"] = config.Browser.Locale
-	}
-	if config.Browser.TimezoneID != "" {
-		browserConfig["timezoneId"] = config.Browser.TimezoneID
-	}
+	browserConfig := resolvedProxy.browserRequest(config.Browser)
 	secretReferences := map[string]secrets.Reference{
 		githubEmailInput: emailReference, githubPassphraseInput: passwordReference,
-	}
-	if config.Browser.ProxyResourceID != "" {
-		browserConfig["proxyResourceId"] = config.Browser.ProxyResourceID
-		browserConfig["proxySecret"] = githubProxyInput
-		secretReferences[githubProxyInput] = proxyReference
 	}
 	request := contracts.JobRequest{
 		SchemaVersion: "v1", ProtocolVersion: workers.ProtocolV1,
@@ -164,11 +146,6 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		TransientSecrets: map[string]string{}, Leases: contractLeases,
 	}
 	var result contracts.JobResult
-	browserProxy := BrowserProxyBinding{Policy: config.Browser.ProxyPolicy, Lease: browserProxyLease}
-	if config.Browser.ProxyResourceID != "" {
-		proxyReferenceCopy := proxyReference
-		browserProxy.SecretReference = &proxyReferenceCopy
-	}
 	err = runWithGitHubOTPBroker(ctx, GitHubOTPBrokerInput{
 		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask,
 		Purpose: attemptbroker.PurposeGitHubSignup,
@@ -178,7 +155,8 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		AddressSecretReference: emailReference, Deadline: deadline,
 		Provider: runner.otpProvider, Resolver: runner.secretResolver,
 		Redactor:          secrets.NewRedactor(),
-		ChallengeProvider: runner.challengeProvider, BrowserProxy: browserProxy,
+		ChallengeProvider: runner.challengeProvider, BrowserProxy: resolvedProxy.browser,
+		InitialRuntimeSecrets: resolvedProxy.runtimeSecrets(),
 		ApplyUpdates: func(applyContext context.Context, updates []contracts.ResourceUpdate) error {
 			_, err := runner.resources.Apply(applyContext, resources.ApplyInput{
 				JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -188,25 +166,18 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		},
 	}, func(dispatchContext context.Context, runtimeSecrets map[string][]byte) error {
 		var dispatchErr error
-		dispatchReferences := secretReferences
-		if _, pinnedProxy := runtimeSecrets[githubProxyInput]; pinnedProxy {
-			dispatchReferences = make(map[string]secrets.Reference, len(secretReferences)-1)
-			for name, reference := range secretReferences {
-				if name != githubProxyInput {
-					dispatchReferences[name] = reference
-				}
-			}
-		}
 		result, dispatchErr = runner.dispatch(dispatchContext, workers.DispatchInput{
 			Mode: githubModeLive, Process: runner.githubWorker, Request: request,
-			SecretReferences: dispatchReferences, RuntimeSecrets: runtimeSecrets,
+			SecretReferences: secretReferences, RuntimeSecrets: runtimeSecrets,
 		})
 		return dispatchErr
 	})
 	if err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("dispatch live GitHub production worker: %w", err)
 	}
-	if err := validateLiveGitHubResourceUpdates(result.Status, result.ResourceUpdates, sessionID, config); err != nil {
+	if err := validateLiveGitHubResourceUpdates(
+		result.Status, result.ResourceUpdates, sessionID, config, resolvedProxy.affinity,
+	); err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
 	var applied []resources.Resource
@@ -226,6 +197,7 @@ func (runner *Runner) runGitHubSessionProductionLive(
 				Category: workflow.ErrorFatal, Message: "live GitHub production returned no active session",
 			}
 		}
+		proxySucceeded = true
 		if _, err := runner.identities.Transition(ctx, identities.TransitionInput{
 			ReservationKey: reservationKey, Expected: identities.StateReserved,
 			Target: identities.StateConsumed, ReasonCode: identities.ReasonSessionCreated,
@@ -267,10 +239,6 @@ func (runner *Runner) runGitHubSessionVerification(
 		}
 	}
 
-	proxyReference, err := liveGitHubProxyReference(config)
-	if err != nil {
-		return daemon.AcquisitionResult{}, invalidGitHubProductionConfig()
-	}
 	sessionID := liveGitHubSessionID(job.ProfileRevisionID, config.SourceIdentityRef)
 	leased := make([]resources.LeasedResource, 0, 2)
 	contractLeases := make([]contracts.ResourceLease, 0, 2)
@@ -289,17 +257,23 @@ func (runner *Runner) runGitHubSessionVerification(
 	if err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub session for verification: %w", err)
 	}
-	if err := validateLiveGitHubSessionBinding(session.Resource, job, config); err != nil {
+	affinity, err := liveGitHubSessionProxyAffinity(session.Resource, job, config)
+	if err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
-	if config.Browser.ProxyResourceID != "" {
-		if _, _, err := runner.leaseLiveGitHubResource(
-			ctx, job, attempt, "proxy", config.Browser.ProxyResourceID, "github-verification",
-			nil, &leased, &contractLeases,
-		); err != nil {
-			return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub verification proxy: %w", err)
-		}
+	resolvedProxy, err := runner.acquireLiveGitHubProxy(
+		ctx, job, attempt, config.Browser, &affinity, "github-verification",
+		&leased, &contractLeases,
+	)
+	if err != nil {
+		return daemon.AcquisitionResult{}, fmt.Errorf("acquire live GitHub verification proxy: %w", err)
 	}
+	proxySucceeded := false
+	defer func() {
+		if err := resolvedProxy.release(ctx, runner.proxyManager, proxySucceeded); err != nil && runErr == nil {
+			runErr = fmt.Errorf("release live GitHub verification proxy: %w", err)
+		}
+	}()
 	materialReference, err := parseWorkerSecretReference(session.Resource.MaterialRef)
 	if err != nil {
 		return daemon.AcquisitionResult{}, &workflow.TypedError{
@@ -313,9 +287,6 @@ func (runner *Runner) runGitHubSessionVerification(
 		return daemon.AcquisitionResult{}, err
 	}
 	secretReferences := map[string]secrets.Reference{githubMaterialInput: materialReference}
-	if config.Browser.ProxyResourceID != "" {
-		secretReferences[githubProxyInput] = proxyReference
-	}
 	request := contracts.JobRequest{
 		SchemaVersion: "v1", ProtocolVersion: workers.ProtocolV1,
 		JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -324,13 +295,13 @@ func (runner *Runner) runGitHubSessionVerification(
 		Config: map[string]any{
 			"mode": githubModeLive, "sessionResourceId": sessionID,
 			"sessionMaterialSecret": githubMaterialInput,
-			"browser":               liveGitHubBrowserRequest(config.Browser),
+			"browser":               resolvedProxy.browserRequest(config.Browser),
 		},
 		TransientSecrets: map[string]string{}, Leases: contractLeases,
 	}
 	result, err := runner.dispatch(ctx, workers.DispatchInput{
 		Mode: githubModeLive, Process: runner.githubWorker, Request: request,
-		SecretReferences: secretReferences,
+		SecretReferences: secretReferences, RuntimeSecrets: resolvedProxy.runtimeSecrets(),
 	})
 	if err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("dispatch live GitHub verification worker: %w", err)
@@ -354,6 +325,7 @@ func (runner *Runner) runGitHubSessionVerification(
 		applied[0].MaterialRef == "" {
 		return daemon.AcquisitionResult{}, invalidLiveGitHubLifecycleUpdate()
 	}
+	proxySucceeded = true
 	return daemon.AcquisitionResult{ResourceOnly: true}, nil
 }
 
@@ -388,11 +360,6 @@ func (runner *Runner) runGitHubSessionRefresh(
 	if err != nil {
 		return daemon.AcquisitionResult{}, invalidGitHubProductionConfig()
 	}
-	proxyReference, err := liveGitHubProxyReference(config)
-	if err != nil {
-		return daemon.AcquisitionResult{}, invalidGitHubProductionConfig()
-	}
-
 	sessionID := liveGitHubSessionID(job.ProfileRevisionID, config.SourceIdentityRef)
 	leased := make([]resources.LeasedResource, 0, 4)
 	contractLeases := make([]contracts.ResourceLease, 0, 4)
@@ -410,7 +377,8 @@ func (runner *Runner) runGitHubSessionRefresh(
 	if err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub session for refresh: %w", err)
 	}
-	if err := validateLiveGitHubSessionBinding(session.Resource, job, config); err != nil {
+	affinity, err := liveGitHubSessionProxyAffinity(session.Resource, job, config)
+	if err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
 	if _, _, err := runner.leaseLiveGitHubResource(
@@ -426,14 +394,19 @@ func (runner *Runner) runGitHubSessionRefresh(
 	if err != nil {
 		return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub refresh mailbox: %w", err)
 	}
-	if config.Browser.ProxyResourceID != "" {
-		if _, _, err := runner.leaseLiveGitHubResource(
-			ctx, job, attempt, "proxy", config.Browser.ProxyResourceID, "github-refresh",
-			nil, &leased, &contractLeases,
-		); err != nil {
-			return daemon.AcquisitionResult{}, fmt.Errorf("lease live GitHub refresh proxy: %w", err)
-		}
+	resolvedProxy, err := runner.acquireLiveGitHubProxy(
+		ctx, job, attempt, config.Browser, &affinity, "github-refresh",
+		&leased, &contractLeases,
+	)
+	if err != nil {
+		return daemon.AcquisitionResult{}, fmt.Errorf("acquire live GitHub refresh proxy: %w", err)
 	}
+	proxySucceeded := false
+	defer func() {
+		if err := resolvedProxy.release(ctx, runner.proxyManager, proxySucceeded); err != nil && runErr == nil {
+			runErr = fmt.Errorf("release live GitHub refresh proxy: %w", err)
+		}
+	}()
 	materialReference, err := parseWorkerSecretReference(session.Resource.MaterialRef)
 	if err != nil {
 		return daemon.AcquisitionResult{}, &workflow.TypedError{
@@ -452,9 +425,6 @@ func (runner *Runner) runGitHubSessionRefresh(
 		githubEmailInput:      emailReference,
 		githubPassphraseInput: passwordReference,
 	}
-	if config.Browser.ProxyResourceID != "" {
-		secretReferences[githubProxyInput] = proxyReference
-	}
 	request := contracts.JobRequest{
 		SchemaVersion: "v1", ProtocolVersion: workers.ProtocolV1,
 		JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -469,7 +439,7 @@ func (runner *Runner) runGitHubSessionRefresh(
 				"emailSecret": githubEmailInput, "passwordSecret": githubPassphraseInput,
 			},
 			"otp":     map[string]any{"providerTask": config.OTP.ProviderTask},
-			"browser": liveGitHubBrowserRequest(config.Browser),
+			"browser": resolvedProxy.browserRequest(config.Browser),
 		},
 		TransientSecrets: map[string]string{}, Leases: contractLeases,
 	}
@@ -482,7 +452,9 @@ func (runner *Runner) runGitHubSessionRefresh(
 		IdentityRef: config.SourceIdentityRef, MailboxLease: mailboxLease,
 		AddressSecretReference: emailReference, Deadline: deadline,
 		Provider: runner.otpProvider, Resolver: runner.secretResolver,
-		Redactor: secrets.NewRedactor(),
+		Redactor:          secrets.NewRedactor(),
+		ChallengeProvider: runner.challengeProvider, BrowserProxy: resolvedProxy.browser,
+		InitialRuntimeSecrets: resolvedProxy.runtimeSecrets(),
 		ApplyUpdates: func(applyContext context.Context, updates []contracts.ResourceUpdate) error {
 			_, err := runner.resources.Apply(applyContext, resources.ApplyInput{
 				JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -526,6 +498,7 @@ func (runner *Runner) runGitHubSessionRefresh(
 	if applied[0].State == "login_required" && applied[0].MaterialRef != session.Resource.MaterialRef {
 		return daemon.AcquisitionResult{}, invalidLiveGitHubLifecycleUpdate()
 	}
+	proxySucceeded = true
 	return daemon.AcquisitionResult{ResourceOnly: true}, nil
 }
 
@@ -583,48 +556,46 @@ func (runner *Runner) releaseLiveGitHubLeases(
 	return firstErr
 }
 
-func liveGitHubProxyReference(config githubProductionConfig) (secrets.Reference, error) {
-	if config.Browser.ProxyResourceID == "" {
-		return secrets.Reference{}, nil
-	}
-	return secrets.ParseReference(config.Browser.ProxySecretRef)
-}
-
-func liveGitHubBrowserRequest(config githubBrowserConfig) map[string]any {
-	browser := map[string]any{"headless": config.Headless, "proxyPolicy": config.ProxyPolicy}
-	if config.Locale != "" {
-		browser["locale"] = config.Locale
-	}
-	if config.TimezoneID != "" {
-		browser["timezoneId"] = config.TimezoneID
-	}
-	if config.ProxyResourceID != "" {
-		browser["proxyResourceId"] = config.ProxyResourceID
-		browser["proxySecret"] = githubProxyInput
-	}
-	return browser
-}
-
 func validateLiveGitHubSessionBinding(
 	resource resources.Resource,
 	job jobs.Job,
 	config githubProductionConfig,
 ) error {
+	_, err := liveGitHubSessionProxyAffinity(resource, job, config)
+	return err
+}
+
+func liveGitHubSessionProxyAffinity(
+	resource resources.Resource,
+	job jobs.Job,
+	config githubProductionConfig,
+) (string, error) {
 	identityRef, identityOK := resource.Data["identityRef"].(string)
 	affinity := ""
 	if value, exists := resource.Data["proxyAffinityRef"]; exists {
 		var affinityOK bool
 		affinity, affinityOK = value.(string)
-		if !affinityOK || affinity == "" {
-			return invalidLiveGitHubSessionBinding()
+		if !affinityOK || affinity == "" || !githubConfigIDPattern.MatchString(affinity) {
+			return "", invalidLiveGitHubSessionBinding()
 		}
 	}
 	if resource.Type != "github-session" || resource.ProfileRevisionID != job.ProfileRevisionID ||
-		resource.MaterialRef == "" || !identityOK || identityRef != config.SourceIdentityRef ||
-		affinity != config.Browser.ProxyResourceID {
-		return invalidLiveGitHubSessionBinding()
+		resource.MaterialRef == "" || !identityOK || identityRef != config.SourceIdentityRef {
+		return "", invalidLiveGitHubSessionBinding()
 	}
-	return nil
+	switch {
+	case config.Browser.ProxyProviderID != "":
+		if affinity == "" && config.Browser.ProxyPolicy != "optional" {
+			return "", invalidLiveGitHubSessionBinding()
+		}
+	case config.Browser.ProxyResourceID != "":
+		if affinity != config.Browser.ProxyResourceID {
+			return "", invalidLiveGitHubSessionBinding()
+		}
+	case affinity != "":
+		return "", invalidLiveGitHubSessionBinding()
+	}
+	return affinity, nil
 }
 
 func invalidLiveGitHubSessionBinding() error {
@@ -741,6 +712,7 @@ func validateLiveGitHubResourceUpdates(
 	updates []contracts.ResourceUpdate,
 	sessionID string,
 	config githubProductionConfig,
+	expectedProxyAffinity string,
 ) error {
 	if len(updates) > 1 {
 		return &workflow.TypedError{Category: workflow.ErrorFatal, Message: "live GitHub resource update is invalid"}
@@ -777,7 +749,7 @@ func validateLiveGitHubResourceUpdates(
 		}
 		if affinity, exists := update.Data["proxyAffinityRef"]; exists {
 			value, ok := affinity.(string)
-			if !ok || value == "" || value != config.Browser.ProxyResourceID {
+			if !ok || value == "" || value != expectedProxyAffinity {
 				return &workflow.TypedError{Category: workflow.ErrorFatal, Message: "live GitHub resource update is invalid"}
 			}
 		}
@@ -794,11 +766,11 @@ func validateLiveGitHubResourceUpdates(
 				!producedOK || producedAt == "" {
 				return &workflow.TypedError{Category: workflow.ErrorFatal, Message: "live GitHub resource update is invalid"}
 			}
-			if config.Browser.ProxyResourceID == "" {
+			if expectedProxyAffinity == "" {
 				if _, exists := update.Data["proxyAffinityRef"]; exists {
 					return &workflow.TypedError{Category: workflow.ErrorFatal, Message: "live GitHub resource update is invalid"}
 				}
-			} else if update.Data["proxyAffinityRef"] != config.Browser.ProxyResourceID {
+			} else if update.Data["proxyAffinityRef"] != expectedProxyAffinity {
 				return &workflow.TypedError{Category: workflow.ErrorFatal, Message: "live GitHub resource update is invalid"}
 			}
 		}

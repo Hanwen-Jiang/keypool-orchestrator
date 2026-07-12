@@ -15,6 +15,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/identities"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	proxyruntime "github.com/keypool-orchestrator/keypool-orchestrator/internal/proxy"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
@@ -34,6 +35,7 @@ type Options struct {
 	EnableLiveChallenge bool
 	SecretResolver      secrets.Resolver
 	ChallengeProvider   ChallengeProvider
+	ProxyManager        *proxyruntime.Manager
 }
 
 type Runner struct {
@@ -51,6 +53,7 @@ type Runner struct {
 	otpProvider         OTPProvider
 	challengeProvider   ChallengeProvider
 	secretResolver      secrets.Resolver
+	proxyManager        *proxyruntime.Manager
 }
 
 func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
@@ -93,6 +96,17 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 		otpProvider:         options.OTPProvider,
 		challengeProvider:   options.ChallengeProvider,
 		secretResolver:      options.SecretResolver,
+		proxyManager:        options.ProxyManager,
+	}
+	if runner.proxyManager == nil && runner.secretResolver != nil {
+		manager, err := proxyruntime.NewManager(databaseHandle, proxyruntime.ManagerOptions{
+			Now: now, Resolver: runner.secretResolver,
+			SecretRoot: filepath.Join(options.RunRoot, "proxy-secrets"),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("create pipeline proxy manager: %w", err)
+		}
+		runner.proxyManager = manager
 	}
 	if runner.otpProvider == nil && options.EnableLiveOTP {
 		if runner.secretResolver == nil {

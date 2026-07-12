@@ -248,7 +248,9 @@ func TestGuidedGitHubProfileInstallsIndependentStockSchedule(t *testing.T) {
 	if !ok || browser["headless"] != true || browser["proxyPolicy"] != "direct" {
 		t.Fatalf("guided GitHub browser config=%#v", browser)
 	}
-	for _, field := range []string{"locale", "timezoneId", "proxyResourceId", "proxySecretRef"} {
+	for _, field := range []string{
+		"locale", "timezoneId", "proxyProviderId", "proxyResourceId", "proxySecretRef", "proxyTags",
+	} {
 		if _, exists := browser[field]; exists {
 			t.Fatalf("optional GitHub browser field %q was persisted: %#v", field, browser)
 		}
@@ -888,6 +890,8 @@ func githubStockGuidedProfileAnswers(dataDirectory, confirmation string) string 
 		"true",
 		"",
 		"direct",
+		"",
+		"",
 		"",
 		"",
 		"",

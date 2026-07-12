@@ -88,10 +88,20 @@ job, attempt, profile, identity, mailbox, purpose, timestamp, resource ID, and
 artifact provenance. API, IMAP, and POP3 are explicit transports; there is no
 transport guessing or live-to-fixture fallback.
 
-Proxy policy is decided before mutation. `direct` has no proxy fields;
-`optional` receives either one complete pair or a prior direct decision; and
-`required` must receive the exact leased resource plus transient URL. There is
-no direct fallback after a proxy failure.
+The Go controller is the sole proxy inventory owner. Static references,
+bounded extraction-API batches, and rotating gateways normalize into logical
+proxy resources with tags, site eligibility, expiry, capacity, Bayesian health,
+and cooldown state. SQLite stores references and metadata only. A URL is
+resolved once into one attempt binding and the same bytes are supplied to Node
+and an eligible local solver.
+
+Proxy policy is finalized before mutation. `direct` has no proxy fields;
+production `optional` receives either one complete binding or a prior direct
+decision; and `required` must receive the exact leased resource plus transient
+URL. A successful production run persists the logical `proxyAffinityRef`.
+Verification and refresh renew that exact resource, never reselect, and never
+fall back after a proxy or unrelated task failure. Only an explicit
+proxy-attributable outcome changes failure health.
 
 Validated create/update/quarantine resource updates are committed before the
 terminal worker result is classified. Verification can retain an active

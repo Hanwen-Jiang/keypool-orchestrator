@@ -43,6 +43,7 @@ type BrowserProxyBinding struct {
 	Policy          string
 	Lease           *contracts.ResourceLease
 	SecretReference *secrets.Reference
+	PinnedURL       []byte
 }
 
 func prepareChallengeAttempt(

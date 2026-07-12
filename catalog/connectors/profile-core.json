@@ -180,6 +180,21 @@
                 "enum": ["direct", "optional", "required"],
                 "x-keypool-ui": { "label": "GitHub proxy policy", "help": "Select proxy use before browser mutation begins." }
               },
+              "proxyProviderId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+                "x-keypool-ui": { "label": "GitHub proxy provider", "help": "Optional controller-owned proxy provider selected for this browser binding.", "unsetAllowed": true }
+              },
+              "proxyTags": {
+                "type": "array",
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+                },
+                "x-keypool-ui": { "label": "GitHub proxy tags", "help": "Optional eligibility tags required from the selected provider.", "unsetAllowed": true }
+              },
               "proxyResourceId": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
@@ -193,21 +208,41 @@
             },
             "allOf": [
               {
-                "if": { "properties": { "proxyPolicy": { "const": "direct" } }, "required": ["proxyPolicy"] },
-                "then": { "not": { "anyOf": [{ "required": ["proxyResourceId"] }, { "required": ["proxySecretRef"] }] } }
+                "dependentRequired": {
+                  "proxyResourceId": ["proxySecretRef"],
+                  "proxySecretRef": ["proxyResourceId"],
+                  "proxyTags": ["proxyProviderId"]
+                }
               },
               {
-                "if": { "properties": { "proxyPolicy": { "const": "optional" } }, "required": ["proxyPolicy"] },
+                "not": {
+                  "anyOf": [
+                    { "required": ["proxyProviderId", "proxyResourceId"] },
+                    { "required": ["proxyProviderId", "proxySecretRef"] }
+                  ]
+                }
+              },
+              {
+                "if": { "properties": { "proxyPolicy": { "const": "direct" } }, "required": ["proxyPolicy"] },
                 "then": {
-                  "dependentRequired": {
-                    "proxyResourceId": ["proxySecretRef"],
-                    "proxySecretRef": ["proxyResourceId"]
+                  "not": {
+                    "anyOf": [
+                      { "required": ["proxyProviderId"] },
+                      { "required": ["proxyTags"] },
+                      { "required": ["proxyResourceId"] },
+                      { "required": ["proxySecretRef"] }
+                    ]
                   }
                 }
               },
               {
                 "if": { "properties": { "proxyPolicy": { "const": "required" } }, "required": ["proxyPolicy"] },
-                "then": { "required": ["proxyResourceId", "proxySecretRef"] }
+                "then": {
+                  "anyOf": [
+                    { "required": ["proxyProviderId"] },
+                    { "required": ["proxyResourceId", "proxySecretRef"] }
+                  ]
+                }
               }
             ]
           }

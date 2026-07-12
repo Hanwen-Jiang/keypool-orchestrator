@@ -118,8 +118,11 @@ direct mail access from the browser worker.
 
 Live execution requires a durable identity reservation, exact mailbox/session
 leases, transient email/password references, and an attempt-local delayed OTP
-broker. A configured proxy is passed as one exact resource/secret pair; a
-required proxy never falls back to direct access. Session lifecycle updates are
+broker. The controller can lease a proxy from a static-secret,
+extraction-API, or rotating-gateway provider; legacy exact resource/reference
+pairs remain supported. The resolved URL is pinned once for Node and the local
+solver, never stored in SQLite, and a required proxy never falls back to direct
+access. Session lifecycle updates retain the logical proxy affinity and are
 persisted before terminal policy, including login-required and quarantine
 states. See the configuration reference and runbook before enabling this gate.
 

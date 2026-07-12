@@ -44,8 +44,11 @@ Before live GitHub work, verify all controller-owned inputs:
 - schema-valid `mail.message` settings whose `source` matches that connector,
   with request-scoped address and optional/required auth references;
 - a writable owner-only attempt run directory;
-- for proxy use, one exact resource ID/secret reference pair and sufficient
-  lease TTL;
+- for provider proxy use, one installed `proxy-static-secret`,
+  `proxy-extraction-api`, or `proxy-rotating-gateway` connector whose ID matches
+  `browser.proxyProviderId`, plus eligible tags/sites and available capacity;
+- for legacy proxy use, one exact resource ID/secret reference pair and
+  sufficient lease TTL;
 - an immutable `githubSession.mode=live` profile with no fixture-only fields.
 
 Registration and refresh use delayed OTP. The worker starts the browser first
@@ -60,9 +63,24 @@ fields, switching transports, or letting the browser worker access a mailbox
 directly.
 
 Proxy selection has no runtime fallback: `required` must use the leased proxy,
-`optional` is resolved to a complete proxy pair or direct mode before browser
-mutation, and a failed proxy does not retry direct. Verification/refresh retain
-the stored proxy affinity.
+and production `optional` is resolved to a complete binding or final direct
+mode before browser mutation. Verification/refresh read the session's stored
+logical affinity and renew only that resource; an unavailable affinity fails
+closed even when the original policy was optional.
+
+For static and gateway providers, verify each URL field is a supported secret
+reference and not plaintext. For extraction providers, verify endpoint TLS or
+the explicit HTTP allowance, bearer reference, timeout/body/TTL bounds, and the
+strict `proxies[{id,url}]` response. The controller does not follow redirects.
+The run root and `proxy-secrets` directory must be `0700`; extracted material
+files must be regular non-symlinks with mode `0600`. Do not edit staged files or
+SQLite inventory rows manually.
+
+Capacity is enforced with proxy-only lease slots while mailbox/session resources
+retain single-active-lease semantics. A normal site, OTP, challenge, or worker
+failure is neutral to proxy health. Investigate a cooldown only when the
+recorded reason is an explicit proxy-attributable outcome. Never clear cooldown,
+change `proxyAffinityRef`, or swap an extraction ID to force a retry.
 
 For automated challenge handling, verify that the immutable profile selects
 exactly one installed solver connector. A remote `solver-documented-api`

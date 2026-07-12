@@ -51,6 +51,8 @@ type githubBrowserConfig struct {
 	ProxyPolicy     string
 	ProxyResourceID string
 	ProxySecretRef  string
+	ProxyProviderID string
+	ProxyTags       []string
 }
 
 type githubOAuthConfig struct {
@@ -89,12 +91,14 @@ type githubOTPWire struct {
 }
 
 type githubBrowserWire struct {
-	Headless        *bool   `json:"headless"`
-	Locale          *string `json:"locale"`
-	TimezoneID      *string `json:"timezoneId"`
-	ProxyPolicy     *string `json:"proxyPolicy"`
-	ProxyResourceID *string `json:"proxyResourceId"`
-	ProxySecretRef  *string `json:"proxySecretRef"`
+	Headless        *bool     `json:"headless"`
+	Locale          *string   `json:"locale"`
+	TimezoneID      *string   `json:"timezoneId"`
+	ProxyPolicy     *string   `json:"proxyPolicy"`
+	ProxyResourceID *string   `json:"proxyResourceId"`
+	ProxySecretRef  *string   `json:"proxySecretRef"`
+	ProxyProviderID *string   `json:"proxyProviderId"`
+	ProxyTags       *[]string `json:"proxyTags"`
 }
 
 type githubOAuthWire struct {
@@ -162,6 +166,12 @@ func decodeGitHubProductionConfig(job jobs.Job) (githubProductionConfig, error) 
 		}
 		if wire.Browser.ProxySecretRef != nil {
 			config.Browser.ProxySecretRef = *wire.Browser.ProxySecretRef
+		}
+		if wire.Browser.ProxyProviderID != nil {
+			config.Browser.ProxyProviderID = *wire.Browser.ProxyProviderID
+		}
+		if wire.Browser.ProxyTags != nil {
+			config.Browser.ProxyTags = append([]string(nil), (*wire.Browser.ProxyTags)...)
 		}
 		return config, nil
 	default:
@@ -272,22 +282,53 @@ func validGitHubBrowser(wire githubBrowserWire) bool {
 	}
 	resourcePresent := wire.ProxyResourceID != nil
 	secretPresent := wire.ProxySecretRef != nil
+	providerPresent := wire.ProxyProviderID != nil
+	tagsPresent := wire.ProxyTags != nil
 	if resourcePresent && !githubConfigIDPattern.MatchString(*wire.ProxyResourceID) {
 		return false
 	}
 	if secretPresent && !validSecretReference(wire.ProxySecretRef) {
 		return false
 	}
+	if providerPresent && !githubConfigIDPattern.MatchString(*wire.ProxyProviderID) {
+		return false
+	}
+	if tagsPresent && !validGitHubProxyTags(*wire.ProxyTags) {
+		return false
+	}
 	switch *wire.ProxyPolicy {
 	case "direct":
-		return !resourcePresent && !secretPresent
+		return !resourcePresent && !secretPresent && !providerPresent && !tagsPresent
 	case "optional":
-		return resourcePresent == secretPresent
+		if resourcePresent != secretPresent || (resourcePresent && providerPresent) {
+			return false
+		}
+		return !tagsPresent || providerPresent
 	case "required":
-		return resourcePresent && secretPresent
+		if resourcePresent != secretPresent || (resourcePresent && providerPresent) {
+			return false
+		}
+		return (resourcePresent && secretPresent) || providerPresent
 	default:
 		return false
 	}
+}
+
+func validGitHubProxyTags(values []string) bool {
+	if len(values) > 16 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if !githubConfigIDPattern.MatchString(value) {
+			return false
+		}
+		if _, duplicate := seen[value]; duplicate {
+			return false
+		}
+		seen[value] = struct{}{}
+	}
+	return true
 }
 
 func validGitHubOAuth(wire githubOAuthWire) bool {

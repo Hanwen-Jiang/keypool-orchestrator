@@ -165,7 +165,7 @@ func (provider *ConfiguredChallengeProvider) Prepare(
 		config, capabilities, tokenRef, err := decodeRemoteChallengeConfig(rawConfig)
 		if err != nil || config.ProxyPolicy != "providerless" ||
 			input.BrowserProxy.Policy != "direct" || input.BrowserProxy.Lease != nil ||
-			input.BrowserProxy.SecretReference != nil {
+			input.BrowserProxy.SecretReference != nil || len(input.BrowserProxy.PinnedURL) != 0 {
 			return nil, invalidChallengeConfiguration()
 		}
 		return &remoteChallengeAttempt{
@@ -179,10 +179,14 @@ func (provider *ConfiguredChallengeProvider) Prepare(
 		}
 		var proxyURL []byte
 		if proxyPolicy == "required" {
-			proxyURL, err = provider.resolver.Resolve(ctx, *input.BrowserProxy.SecretReference)
-			if contextError(ctx, err) != nil {
-				secrets.Wipe(proxyURL)
-				return nil, contextError(ctx, err)
+			if len(input.BrowserProxy.PinnedURL) != 0 {
+				proxyURL = append([]byte(nil), input.BrowserProxy.PinnedURL...)
+			} else {
+				proxyURL, err = provider.resolver.Resolve(ctx, *input.BrowserProxy.SecretReference)
+				if contextError(ctx, err) != nil {
+					secrets.Wipe(proxyURL)
+					return nil, contextError(ctx, err)
+				}
 			}
 			if err != nil || !validPinnedProxyURL(proxyURL) {
 				secrets.Wipe(proxyURL)
@@ -228,8 +232,9 @@ func validBrowserProxyBinding(
 	deadline time.Time,
 	now time.Time,
 ) bool {
-	present := binding.Lease != nil || binding.SecretReference != nil
-	if (binding.Lease == nil) != (binding.SecretReference == nil) {
+	materialPresent := binding.SecretReference != nil || len(binding.PinnedURL) != 0
+	present := binding.Lease != nil || materialPresent
+	if (binding.Lease != nil) != materialPresent {
 		return false
 	}
 	switch binding.Policy {
@@ -252,8 +257,15 @@ func validBrowserProxyBinding(
 		deadline.After(lease.ExpiresAt) {
 		return false
 	}
-	_, err := secrets.ParseReference(binding.SecretReference.String())
-	return err == nil
+	if len(binding.PinnedURL) != 0 && !validPinnedProxyURL(binding.PinnedURL) {
+		return false
+	}
+	if binding.SecretReference != nil {
+		if _, err := secrets.ParseReference(binding.SecretReference.String()); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeChallengeSelection(encoded string) (string, json.RawMessage, bool, error) {
@@ -388,11 +400,12 @@ func decodeLocalChallengeConfig(
 	switch wire.ProxyPolicy {
 	case "providerless":
 		if input.BrowserProxy.Policy != "direct" || input.BrowserProxy.Lease != nil ||
-			input.BrowserProxy.SecretReference != nil {
+			input.BrowserProxy.SecretReference != nil || len(input.BrowserProxy.PinnedURL) != 0 {
 			return solver.Config{}, nil, "", fmt.Errorf("local providerless affinity is invalid")
 		}
 	case "required":
-		if input.BrowserProxy.Lease == nil || input.BrowserProxy.SecretReference == nil {
+		if input.BrowserProxy.Lease == nil ||
+			(input.BrowserProxy.SecretReference == nil && len(input.BrowserProxy.PinnedURL) == 0) {
 			return solver.Config{}, nil, "", fmt.Errorf("local proxy affinity is missing")
 		}
 	default:
@@ -875,6 +888,7 @@ func cloneChallengePrepareInput(input ChallengePrepareInput) ChallengePrepareInp
 		reference := *input.BrowserProxy.SecretReference
 		cloned.BrowserProxy.SecretReference = &reference
 	}
+	cloned.BrowserProxy.PinnedURL = append([]byte(nil), input.BrowserProxy.PinnedURL...)
 	return cloned
 }
 

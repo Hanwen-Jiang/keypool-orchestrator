@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -252,6 +254,243 @@ func TestGitHubLiveConfiguredProxyNeverFallsBackWhenExactResourceIsUnavailable(t
 			}
 			fixture.assertNoActiveLeases(t)
 		})
+	}
+}
+
+func TestGitHubLiveProductionAcquiresControllerProxyProviderBinding(t *testing.T) {
+	provider := &livePipelineOTPProvider{}
+	config := liveGitHubProductionConfig("required")
+	browser := config["browser"].(map[string]any)
+	browser["proxyProviderId"] = "proxy-static-secret"
+	browser["proxyTags"] = []string{"region-us"}
+	profileExtra := map[string]any{
+		"connectors": map[string]any{"proxy": "proxy-static-secret"},
+		"proxy": map[string]any{"resources": []map[string]any{{
+			"id": "static-us", "url_ref": "env://KEYPOOL_TEST_LIVE_PROXY",
+			"tags": []string{"region-us"}, "site_ids": []string{"github.com"}, "capacity": 1,
+		}}},
+	}
+	var affinity string
+	fixture := newGitHubLivePipelineFixtureWithProfile(
+		t, config, profileExtra, provider, func(request contracts.JobRequest) (contracts.JobResult, error) {
+			browserRequest, _ := request.Config["browser"].(map[string]any)
+			affinity, _ = browserRequest["proxyResourceId"].(string)
+			if browserRequest["proxyPolicy"] != "required" || affinity == "" ||
+				browserRequest["proxySecret"] != githubProxyInput ||
+				request.TransientSecrets[githubProxyInput] != liveProxyValue {
+				return contracts.JobResult{}, fmt.Errorf("provider browser binding=%#v", browserRequest)
+			}
+			proxyLeases := 0
+			for _, lease := range request.Leases {
+				if lease.ResourceType == "proxy" && lease.ResourceID == affinity {
+					proxyLeases++
+				}
+			}
+			if proxyLeases != 1 {
+				return contracts.JobResult{}, fmt.Errorf("provider proxy leases=%#v", request.Leases)
+			}
+			if err := exchangeLiveBroker(request, "identity-live", attemptbroker.PurposeGitHubSignup); err != nil {
+				return contracts.JobResult{}, err
+			}
+			artifactRef := "artifacts/github-session-provider.json"
+			artifactPath := filepath.Join(request.RunDirectory, filepath.FromSlash(artifactRef))
+			if err := os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
+				return contracts.JobResult{}, err
+			}
+			if err := os.WriteFile(artifactPath, emptyLiveStorageState(), 0o600); err != nil {
+				return contracts.JobResult{}, err
+			}
+			return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+				ResourceType: "github-session",
+				ResourceID:   liveGitHubSessionID(request.ProfileRevisionID, "identity-live"),
+				Action:       "create", State: "active",
+				Data: map[string]any{
+					"identityRef": "identity-live", "storageStateArtifactRef": artifactRef,
+					"producedAt":       time.Now().UTC().Format(time.RFC3339Nano),
+					"proxyAffinityRef": affinity,
+				},
+			}}), nil
+		},
+	)
+	provider.assertReady = func() error { return nil }
+
+	result, err := fixture.runner.Run(context.Background(), fixture.job, fixture.attempt)
+	if err != nil || !result.ResourceOnly {
+		t.Fatalf("run provider-backed production result=%#v error=%v", result, err)
+	}
+	if !githubConfigIDPattern.MatchString(affinity) || affinity == "proxy-static-secret" {
+		t.Fatalf("dynamic provider affinity=%q", affinity)
+	}
+	var storedAffinity string
+	if err := fixture.database.QueryRow(`
+		SELECT json_extract(data_json, '$.proxyAffinityRef') FROM resources
+		WHERE id = ?`, liveGitHubSessionID(fixture.job.ProfileRevisionID, "identity-live"),
+	).Scan(&storedAffinity); err != nil || storedAffinity != affinity {
+		t.Fatalf("stored provider affinity=%q error=%v", storedAffinity, err)
+	}
+	verifyJob, verifyAttempt := fixture.newLifecycleJob(
+		t, "github.session.verify", "c", func(request contracts.JobRequest) (contracts.JobResult, error) {
+			browserRequest, _ := request.Config["browser"].(map[string]any)
+			if browserRequest["proxyResourceId"] != affinity ||
+				browserRequest["proxySecret"] != githubProxyInput ||
+				request.TransientSecrets[githubProxyInput] != liveProxyValue ||
+				countLiveRequestLease(request, "proxy", affinity) != 1 {
+				return contracts.JobResult{}, fmt.Errorf("verify provider affinity changed: %#v", request)
+			}
+			return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+				ResourceType: "github-session",
+				ResourceID:   liveGitHubSessionID(request.ProfileRevisionID, "identity-live"),
+				Action:       "update", State: "active",
+				Data: map[string]any{
+					"verifiedAt": time.Now().UTC().Format(time.RFC3339Nano),
+					"reasonCode": "session_live",
+				},
+			}}), nil
+		},
+	)
+	if result, err := fixture.runner.Run(context.Background(), verifyJob, verifyAttempt); err != nil || !result.ResourceOnly {
+		t.Fatalf("verify provider affinity result=%#v error=%v", result, err)
+	}
+	fixture.assertNoActiveLeasesFor(t, verifyAttempt.ID)
+	refreshJob, refreshAttempt := fixture.newLifecycleJob(
+		t, "github.session.refresh", "d", func(request contracts.JobRequest) (contracts.JobResult, error) {
+			browserRequest, _ := request.Config["browser"].(map[string]any)
+			if browserRequest["proxyResourceId"] != affinity ||
+				browserRequest["proxySecret"] != githubProxyInput ||
+				request.TransientSecrets[githubProxyInput] != liveProxyValue ||
+				countLiveRequestLease(request, "proxy", affinity) != 1 {
+				return contracts.JobResult{}, fmt.Errorf("refresh provider affinity changed: %#v", request)
+			}
+			if err := exchangeLiveBroker(
+				request, "identity-live", attemptbroker.PurposeGitHubDeviceVerification,
+			); err != nil {
+				return contracts.JobResult{}, err
+			}
+			artifactRef := "artifacts/github-session-provider-refreshed.json"
+			artifactPath := filepath.Join(request.RunDirectory, filepath.FromSlash(artifactRef))
+			if err := os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
+				return contracts.JobResult{}, err
+			}
+			if err := os.WriteFile(artifactPath, emptyLiveStorageState(), 0o600); err != nil {
+				return contracts.JobResult{}, err
+			}
+			return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+				ResourceType: "github-session",
+				ResourceID:   liveGitHubSessionID(request.ProfileRevisionID, "identity-live"),
+				Action:       "update", State: "active",
+				Data: map[string]any{
+					"storageStateArtifactRef": artifactRef,
+					"refreshedAt":             time.Now().UTC().Format(time.RFC3339Nano),
+				},
+			}}), nil
+		},
+	)
+	if result, err := fixture.runner.Run(context.Background(), refreshJob, refreshAttempt); err != nil || !result.ResourceOnly {
+		t.Fatalf("refresh provider affinity result=%#v error=%v", result, err)
+	}
+	fixture.assertNoActiveLeasesFor(t, refreshAttempt.ID)
+	var successes, activeLeases int
+	if err := fixture.database.QueryRow(
+		`SELECT success_count FROM proxy_inventory WHERE resource_id = ?`, affinity,
+	).Scan(&successes); err != nil || successes != 3 {
+		t.Fatalf("provider success count=%d error=%v", successes, err)
+	}
+	if err := fixture.database.QueryRow(`
+		SELECT COUNT(*) FROM resource_leases
+		WHERE owner_attempt_id = ? AND released_at IS NULL`, fixture.attempt.ID,
+	).Scan(&activeLeases); err != nil || activeLeases != 0 {
+		t.Fatalf("provider active leases=%d error=%v", activeLeases, err)
+	}
+}
+
+func TestGitHubLiveOptionalProviderFallbackIsFinalDirectBeforeMutation(t *testing.T) {
+	var extractionCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		extractionCalls++
+		writer.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	provider := &livePipelineOTPProvider{}
+	config := liveGitHubProductionConfig("optional")
+	browser := config["browser"].(map[string]any)
+	browser["proxyProviderId"] = "proxy-extraction-api"
+	profileExtra := map[string]any{
+		"connectors": map[string]any{"proxy": "proxy-extraction-api"},
+		"proxy": map[string]any{
+			"endpoint": server.URL, "allow_insecure_http": true, "timeout_ms": 1000,
+			"max_response_bytes": 4096, "ttl_seconds": 30, "capacity": 1,
+			"tags": []string{}, "site_ids": []string{},
+		},
+	}
+	fixture := newGitHubLivePipelineFixtureWithProfile(
+		t, config, profileExtra, provider, func(request contracts.JobRequest) (contracts.JobResult, error) {
+			browserRequest, _ := request.Config["browser"].(map[string]any)
+			if browserRequest["proxyPolicy"] != "direct" ||
+				browserRequest["proxyResourceId"] != nil || browserRequest["proxySecret"] != nil ||
+				request.TransientSecrets[githubProxyInput] != "" {
+				return contracts.JobResult{}, fmt.Errorf("optional fallback browser=%#v", browserRequest)
+			}
+			for _, lease := range request.Leases {
+				if lease.ResourceType == "proxy" {
+					return contracts.JobResult{}, fmt.Errorf("direct fallback retained proxy lease")
+				}
+			}
+			if err := exchangeLiveBroker(request, "identity-live", attemptbroker.PurposeGitHubSignup); err != nil {
+				return contracts.JobResult{}, err
+			}
+			artifactRef := "artifacts/github-session-direct-fallback.json"
+			artifactPath := filepath.Join(request.RunDirectory, filepath.FromSlash(artifactRef))
+			if err := os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
+				return contracts.JobResult{}, err
+			}
+			if err := os.WriteFile(artifactPath, emptyLiveStorageState(), 0o600); err != nil {
+				return contracts.JobResult{}, err
+			}
+			return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+				ResourceType: "github-session",
+				ResourceID:   liveGitHubSessionID(request.ProfileRevisionID, "identity-live"),
+				Action:       "create", State: "active",
+				Data: map[string]any{
+					"identityRef": "identity-live", "storageStateArtifactRef": artifactRef,
+					"producedAt": time.Now().UTC().Format(time.RFC3339Nano),
+				},
+			}}), nil
+		},
+	)
+
+	result, err := fixture.runner.Run(context.Background(), fixture.job, fixture.attempt)
+	if err != nil || !result.ResourceOnly || extractionCalls != 1 {
+		t.Fatalf("optional fallback result=%#v calls=%d error=%v", result, extractionCalls, err)
+	}
+	var affinityCount int
+	if err := fixture.database.QueryRow(`
+		SELECT COUNT(*) FROM resources
+		WHERE id = ? AND json_type(data_json, '$.proxyAffinityRef') IS NOT NULL`,
+		liveGitHubSessionID(fixture.job.ProfileRevisionID, "identity-live"),
+	).Scan(&affinityCount); err != nil || affinityCount != 0 {
+		t.Fatalf("direct fallback affinity count=%d error=%v", affinityCount, err)
+	}
+	verifyJob, verifyAttempt := fixture.newLifecycleJob(
+		t, "github.session.verify", "c", func(request contracts.JobRequest) (contracts.JobResult, error) {
+			browserRequest, _ := request.Config["browser"].(map[string]any)
+			if browserRequest["proxyPolicy"] != "direct" ||
+				browserRequest["proxyResourceId"] != nil || request.TransientSecrets[githubProxyInput] != "" ||
+				countLiveRequestLease(request, "proxy", "") != 0 {
+				return contracts.JobResult{}, fmt.Errorf("verify changed final direct affinity: %#v", request)
+			}
+			return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+				ResourceType: "github-session",
+				ResourceID:   liveGitHubSessionID(request.ProfileRevisionID, "identity-live"),
+				Action:       "update", State: "active",
+				Data: map[string]any{
+					"verifiedAt": time.Now().UTC().Format(time.RFC3339Nano),
+					"reasonCode": "session_live",
+				},
+			}}), nil
+		},
+	)
+	if result, err := fixture.runner.Run(context.Background(), verifyJob, verifyAttempt); err != nil || !result.ResourceOnly || extractionCalls != 1 {
+		t.Fatalf("verify final direct result=%#v extractionCalls=%d error=%v", result, extractionCalls, err)
 	}
 }
 
@@ -619,6 +858,16 @@ func newGitHubLivePipelineFixture(
 	provider OTPProvider,
 	handler liveWorkerHandler,
 ) *githubLivePipelineFixture {
+	return newGitHubLivePipelineFixtureWithProfile(t, githubSession, nil, provider, handler)
+}
+
+func newGitHubLivePipelineFixtureWithProfile(
+	t *testing.T,
+	githubSession map[string]any,
+	profileExtra map[string]any,
+	provider OTPProvider,
+	handler liveWorkerHandler,
+) *githubLivePipelineFixture {
 	t.Helper()
 	ctx := context.Background()
 	databaseHandle, err := database.Open(ctx, filepath.Join(t.TempDir(), "live.db"), database.Options{MaxOpenConnections: 8})
@@ -627,6 +876,9 @@ func newGitHubLivePipelineFixture(
 	}
 	t.Cleanup(func() { _ = databaseHandle.Close() })
 	profileConfig := map[string]any{"protocol": "gh-session", "githubSession": githubSession}
+	for name, value := range profileExtra {
+		profileConfig[name] = value
+	}
 	revision, err := profiles.NewService(
 		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{},
 	).CreateRevision(ctx, "github-live-pipeline", "v1", profileConfig)
@@ -891,6 +1143,16 @@ type fixtureLiveRequestExpectation struct {
 	identityRef string
 	mailboxID   string
 	proxyID     string
+}
+
+func countLiveRequestLease(request contracts.JobRequest, resourceType, resourceID string) int {
+	count := 0
+	for _, lease := range request.Leases {
+		if lease.ResourceType == resourceType && (resourceID == "" || lease.ResourceID == resourceID) {
+			count++
+		}
+	}
+	return count
 }
 
 func assertGitHubLiveRequest(request contracts.JobRequest, want fixtureLiveRequestExpectation) error {

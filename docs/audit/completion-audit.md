@@ -74,9 +74,16 @@ remain in `docs/progress.md`.
   supported solutions are applied once with exact browser/solver proxy
   affinity, while interactive, unsupported, incomplete, or persistent
   challenges remain manual without fallback.
+- The Go controller now owns static-secret, bounded extraction-API, and rotating
+  gateway proxy providers. It materializes reference-only inventory, enforces
+  tags/sites/capacity/expiry/cooldown, resolves one attempt-local binding, pins
+  the same bytes for Node and the local solver, persists only logical session
+  affinity, and renews that exact affinity for verification/refresh. Optional
+  direct fallback exists only before production browser mutation; only explicit
+  proxy-attributable feedback changes failure health.
 - `site.oauth.consume` remains fixture-only. Production still lacks the Go
-  proxy provider/inventory runtime and Any2API/2API sink family. Docker build/up
-  smoke is also still an external gate on this host.
+  Any2API/2API sink family. Docker build/up smoke is also still an external gate
+  on this host.
 
 ## Execution Order
 

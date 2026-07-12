@@ -93,6 +93,24 @@ func TestGitHubBrowserConfigRejectsUnknownKeysAndEnforcesProxyPolicies(t *testin
 		{name: "optional secret only", browser: withBrowserFields(optionalBrowserConfig(), map[string]any{
 			"proxySecretRef": "env://PROXY_A",
 		})},
+		{name: "required provider", browser: withBrowserFields(requiredBrowserConfig(), map[string]any{
+			"proxyProviderId": "proxy-static-secret", "proxyTags": []any{"region-us", "residential"},
+		}), valid: true},
+		{name: "optional provider", browser: withBrowserFields(optionalBrowserConfig(), map[string]any{
+			"proxyProviderId": "proxy-rotating-gateway",
+		}), valid: true},
+		{name: "direct provider", browser: withBrowserFields(directBrowserConfig(), map[string]any{
+			"proxyProviderId": "proxy-static-secret",
+		})},
+		{name: "required provider and exact pair", browser: withBrowserFields(requiredBrowserConfig(), map[string]any{
+			"proxyProviderId": "proxy-static-secret", "proxyResourceId": "proxy-a", "proxySecretRef": "env://PROXY_A",
+		})},
+		{name: "tags without provider", browser: withBrowserFields(requiredBrowserConfig(), map[string]any{
+			"proxyTags": []any{"region-us"},
+		})},
+		{name: "duplicate tags", browser: withBrowserFields(requiredBrowserConfig(), map[string]any{
+			"proxyProviderId": "proxy-static-secret", "proxyTags": []any{"region-us", "region-us"},
+		})},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

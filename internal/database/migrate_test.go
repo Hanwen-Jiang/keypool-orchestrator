@@ -36,6 +36,8 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		"identity_reservations",
 		"legacy_import_records",
 		"profile_revisions",
+		"proxy_inventory",
+		"proxy_providers",
 		"registry_installations",
 		"registry_proposals",
 		"resource_leases",
@@ -79,6 +81,7 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		{version: 5, name: "registry-installation-approval"},
 		{version: 6, name: "legacy-import-records"},
 		{version: 7, name: "identity-reservations"},
+		{version: 8, name: "proxy-runtime"},
 	}
 	var migrationIndex int
 	for rows.Next() {
@@ -101,6 +104,47 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 	}
 	if migrationIndex != len(wantMigrations) {
 		t.Fatalf("migration record count=%d want %d", migrationIndex, len(wantMigrations))
+	}
+}
+
+func TestProxyRuntimeMigrationAddsCapacitySlotsWithoutWeakeningGenericLeases(t *testing.T) {
+	databaseHandle := openTestDatabase(t)
+	rows, err := databaseHandle.QueryContext(context.Background(), `PRAGMA table_info(resource_leases)`)
+	if err != nil {
+		t.Fatalf("inspect resource lease columns: %v", err)
+	}
+	defer rows.Close()
+	foundSlot := false
+	for rows.Next() {
+		var columnID, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&columnID, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			t.Fatalf("scan resource lease column: %v", err)
+		}
+		if name == "lease_slot" {
+			foundSlot = columnType == "INTEGER" && notNull == 1 && defaultValue.String == "0"
+		}
+	}
+	if !foundSlot {
+		t.Fatal("proxy runtime lease_slot column is missing or not closed")
+	}
+
+	var slotIndex, ownerIndex int
+	if err := databaseHandle.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'resource_leases_active_resource_slot_idx'`,
+	).Scan(&slotIndex); err != nil {
+		t.Fatalf("inspect proxy slot index: %v", err)
+	}
+	if err := databaseHandle.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'resource_leases_active_proxy_owner_idx'`,
+	).Scan(&ownerIndex); err != nil {
+		t.Fatalf("inspect proxy owner index: %v", err)
+	}
+	if slotIndex != 1 || ownerIndex != 1 {
+		t.Fatalf("proxy lease indexes slot=%d owner=%d", slotIndex, ownerIndex)
 	}
 }
 

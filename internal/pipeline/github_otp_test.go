@@ -167,6 +167,39 @@ func TestGitHubAttemptBrokerComposesChallengeThenOTPWithIndependentTokens(t *tes
 	}
 }
 
+func TestGitHubAttemptBrokerMergesAndWipesInitialRuntimeSecrets(t *testing.T) {
+	runDirectory := otpRunDirectory(t)
+	provider := &recordingOTPProvider{
+		modes:   map[string]bool{"fixture": true},
+		prepare: OTPPrepareResult{Snapshot: "snapshot-fixture"},
+	}
+	pinnedProxy := []byte(liveProxyValue)
+	var dispatchedProxy []byte
+	err := runWithGitHubOTPBroker(context.Background(), GitHubOTPBrokerInput{
+		Mode: "fixture", Purpose: attemptbroker.PurposeGitHubSignup,
+		RunDirectory: runDirectory, IdentityRef: "identity-pinned-runtime",
+		Deadline: time.Now().Add(2 * time.Second), Provider: provider,
+		Resolver: &otpResolver{value: []byte("123456")},
+		Random:   bytes.NewReader(bytes.Repeat([]byte{0x45}, 64)),
+		InitialRuntimeSecrets: map[string][]byte{
+			githubProxyInput: pinnedProxy,
+		},
+	}, func(_ context.Context, runtimeSecrets map[string][]byte) error {
+		if len(runtimeSecrets[GitHubBrokerTokenInput()]) == 0 ||
+			!bytes.Equal(runtimeSecrets[githubProxyInput], pinnedProxy) {
+			t.Fatalf("merged runtime secrets=%#v", runtimeSecrets)
+		}
+		dispatchedProxy = runtimeSecrets[githubProxyInput]
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("run broker with initial runtime secret: %v", err)
+	}
+	if !allOTPZero(pinnedProxy) || !allOTPZero(dispatchedProxy) {
+		t.Fatal("initial runtime proxy was not wiped after dispatch")
+	}
+}
+
 func TestOTPProviderFailureIsTypedAndDoesNotExposeProviderText(t *testing.T) {
 	runDirectory := otpRunDirectory(t)
 	provider := &recordingOTPProvider{

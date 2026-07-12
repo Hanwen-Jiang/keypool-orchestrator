@@ -320,19 +320,50 @@ Live production rejects every fixture-only field and uses:
 | `browser.locale` | Optional bounded locale; an empty wizard answer remains absent |
 | `browser.timezoneId` | Optional bounded timezone; an empty wizard answer remains absent |
 | `browser.proxyPolicy` | Exactly `direct`, `optional`, or `required` |
-| `browser.proxyResourceId` | Exact proxy resource when a proxy pair is configured |
-| `browser.proxySecretRef` | Attempt-scoped proxy URL reference paired with the resource ID |
+| `browser.proxyProviderId` | Selected controller-owned provider; must exactly match `connectors.proxy` |
+| `browser.proxyTags` | Up to 16 unique eligibility tags; valid only with `proxyProviderId` |
+| `browser.proxyResourceId` | Legacy exact proxy resource ID |
+| `browser.proxySecretRef` | Legacy attempt-scoped URL reference paired with `proxyResourceId` |
 
-`direct` rejects both proxy fields. `required` requires both. `optional` accepts
-either both or neither; any direct decision is made during preflight and never
-becomes a fallback after browser mutation begins. Browser configuration is a
-closed allowlist and cannot provide executable paths, command arguments,
+`direct` rejects all four provider/tag/legacy fields. Provider selection and the
+legacy exact pair are mutually exclusive; legacy fields must appear together,
+and tags require a provider. `required` needs either one provider or the exact
+legacy pair. `optional` may use either form or remain unconfigured. The
+controller resolves `optional` to a complete lease or final `direct` before
+browser mutation and never falls back after mutation. Browser configuration is
+a closed allowlist and cannot provide executable paths, command arguments,
 environment variables, profile directories, origins, URLs, scripts, or
 JavaScript.
 
+### Proxy provider connectors
+
+Install exactly one selected provider under `connectors.proxy`; its immutable
+configuration is stored under `proxy`. The built-in Go providers are:
+
+| Connector | Required configuration | Runtime behavior |
+| --- | --- | --- |
+| `proxy-static-secret` | `resources[]` with stable `id`, `url_ref`, `tags`, `site_ids`, and `capacity` | Materializes a bounded inventory from secret references without resolving them globally |
+| `proxy-extraction-api` | HTTPS `endpoint`, explicit HTTP allowance, optional `auth_ref`, request/body/TTL bounds, shared tags/sites/capacity | Performs one redirect-free bounded GET, strictly decodes `{"proxies":[{"id","url"}]}`, and caches the validated batch for the declared TTL |
+| `proxy-rotating-gateway` | Stable `resource_id`, `gateway_url_ref`, tags/sites, and capacity | Treats one rotating gateway as a logical capacity-bounded resource |
+
+IDs, tags, site lists, capacities, and Bayesian health counters are safe
+inventory metadata. SQLite stores only secret references; it never stores a
+resolved proxy URL or extraction bearer value. Extraction results are staged as
+content-addressed owner-only `0600` files under the run root's
+`proxy-secrets` directory. Refresh never overwrites material held by an active
+lease, and unreferenced old files are deleted only after related leases release.
+
+Selection filters the exact provider, required tags, `github.com` eligibility,
+expiry, cooldown, and declared capacity. Successful browser use may reset the
+failure streak. Only an explicitly proxy-attributable failure may increment
+failure health and start exponential cooldown; registration, site, OTP,
+challenge, and worker failures are otherwise neutral. Production persists the
+selected logical resource as `proxyAffinityRef`; verification and refresh
+renew that exact affinity and never select a replacement or fall back to direct.
+
 The worker process gate must advertise `live` before this shape can dispatch.
-The controller then reserves the identity and leases the exact mailbox and
-optional proxy. OTP is delayed until the browser requests it through the
+The controller then reserves the identity, leases the exact mailbox, and
+acquires the final proxy binding. OTP is delayed until the browser requests it through the
 attempt-local broker; the browser worker cannot poll mail directly. Production
 `poold` constructs the compatibility OTP provider only with explicit live
 enablement. It requires the immutable profile to select exactly one installed

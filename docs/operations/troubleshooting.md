@@ -65,11 +65,21 @@ action before clearing this state.
 
 ## Required proxy fails
 
-A required proxy never falls back to direct access. Verify the exact proxy
-resource ID, transient secret reference, active lease, TTL, and stored session
-affinity. For an optional policy, the controller must decide a complete proxy
-pair or direct mode before browser mutation; changing the path after failure is
-not supported.
+A required proxy never falls back to direct access. For a provider profile,
+verify `browser.proxyProviderId` exactly matches `connectors.proxy`, required
+tags match inventory, `github.com` is eligible, capacity is available, the item
+is unexpired, and cooldown is clear. For static/gateway material, verify the
+secret reference resolves to a supported URL. For extraction, verify the
+redirect-free endpoint returns one bounded strict `proxies[{id,url}]` payload
+and that the owner-only `proxy-secrets` directory is writable.
+
+For a legacy profile, verify the exact resource ID, paired transient reference,
+active lease, and TTL. For production `optional`, the controller must decide a
+complete binding or final direct mode before browser mutation. Verification and
+refresh use the session's stored `proxyAffinityRef`; they do not select another
+resource or change to direct when that affinity becomes unavailable. Do not
+penalize or quarantine a proxy for an unrelated site, OTP, challenge, or worker
+failure.
 
 ## GitHub session is quarantined
 
