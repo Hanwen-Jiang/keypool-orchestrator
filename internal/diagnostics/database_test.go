@@ -76,6 +76,7 @@ func TestDatabaseServiceBuildsBundleFromSafePersistedProjection(t *testing.T) {
 		"FIXTURE_ATTEMPT_ERROR_SECRET",
 		"FIXTURE_ARTIFACT_METADATA_SECRET",
 		"FIXTURE_CREDENTIAL_PAYLOAD_SECRET",
+		"identity-diagnostic-private",
 		"safe/trace-private-name.json",
 		"sensitive/private-mail.json",
 	} {
@@ -203,6 +204,14 @@ func openDatabaseDiagnosticFixture(t *testing.T, workerIdentity bool) databaseDi
 		VALUES (?, ?, 'mail-register', 'site.register', ?, 'failed', ?, 'v2', ?, ?, ?, ?)`,
 		runID, strings.Repeat("2", 64), profileRevisionID, resolvedConfig,
 		strings.Repeat("3", 64), now, now, now,
+	)
+	mustDatabaseDiagnosticExec(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-diagnostic-private', 'mail-register', ?, ?, 'reserved',
+		        'identity_reserved', ?, ?)`,
+		runID, profileRevisionID, now, now,
 	)
 	workerID, workerVersion := any(nil), any(nil)
 	if workerIdentity {

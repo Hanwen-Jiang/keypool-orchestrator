@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -189,6 +190,101 @@ func TestLeaseAndDeliveryIdempotencyConstraints(t *testing.T) {
 	); err == nil {
 		t.Fatal("duplicate delivery idempotency key was accepted")
 	}
+}
+
+func TestIdentityReservationSchemaIsPermanentAndClosed(t *testing.T) {
+	databaseHandle := openTestDatabase(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	mustExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES ('profile-identity-schema', 'identity-schema', 'v1', '{}', ?, ?)`,
+		strings.Repeat("7", 64), now,
+	)
+	for index, jobID := range []string{"job-identity-schema-a", "job-identity-schema-b"} {
+		mustExec(t, databaseHandle, `
+			INSERT INTO jobs
+				(id, idempotency_key, protocol, job_type, profile_revision_id, state,
+				 resolved_config_json, created_at, updated_at)
+			VALUES (?, ?, 'gh-session', 'produce-session', 'profile-identity-schema',
+			        'queued', '{}', ?, ?)`,
+			jobID, fmt.Sprintf("%064x", index+100), now, now,
+		)
+	}
+	mustExec(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-schema', 'gh-session', 'job-identity-schema-a',
+		        'profile-identity-schema', 'reserved', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-schema', 'gh-session', 'job-identity-schema-b',
+		        'profile-identity-schema', 'reserved', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-schema-second', 'gh-session', 'job-identity-schema-a',
+		        'profile-identity-schema', 'reserved', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('private@example.invalid', 'gh-session', 'job-identity-schema-b',
+		        'profile-identity-schema', 'reserved', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-invalid-state', 'gh-session', 'job-identity-schema-b',
+		        'profile-identity-schema', 'unknown', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-invalid-reason', 'gh-session', 'job-identity-schema-b',
+		        'profile-identity-schema', 'reserved', 'contains-private@example.invalid', ?, ?)`,
+		now, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		INSERT INTO identity_reservations
+			(identity_ref, protocol, owner_job_id, profile_revision_id, state,
+			 reason_code, created_at, updated_at)
+		VALUES ('identity-invalid-pair', 'gh-session', 'job-identity-schema-b',
+		        'profile-identity-schema', 'consumed', 'identity_reserved', ?, ?)`,
+		now, now,
+	)
+	mustExec(t, databaseHandle, `
+		UPDATE identity_reservations
+		SET state = 'consumed', reason_code = 'github_session_created', updated_at = ?
+		WHERE identity_ref = 'identity-schema'`, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		UPDATE identity_reservations
+		SET state = 'rejected', reason_code = 'github_duplicate_email', updated_at = ?
+		WHERE identity_ref = 'identity-schema'`, now,
+	)
+	requireExecRejected(t, databaseHandle, `
+		UPDATE identity_reservations
+		SET owner_job_id = 'job-identity-schema-b'
+		WHERE identity_ref = 'identity-schema'`,
+	)
+	requireExecRejected(t, databaseHandle,
+		"DELETE FROM identity_reservations WHERE identity_ref = 'identity-schema'",
+	)
 }
 
 func TestJobAttemptEventAndRegistryConstraints(t *testing.T) {

@@ -33,6 +33,7 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		"default_profile_pointer",
 		"events",
 		"jobs",
+		"identity_reservations",
 		"legacy_import_records",
 		"profile_revisions",
 		"registry_installations",
@@ -77,6 +78,7 @@ func TestMigrateCreatesRequiredTablesAndIsIdempotent(t *testing.T) {
 		{version: 4, name: "worker-resources"},
 		{version: 5, name: "registry-installation-approval"},
 		{version: 6, name: "legacy-import-records"},
+		{version: 7, name: "identity-reservations"},
 	}
 	var migrationIndex int
 	for rows.Next() {
