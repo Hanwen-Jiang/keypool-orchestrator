@@ -251,22 +251,9 @@ func (service *Service) FinishAttempt(
 	if expected.terminal() || expected == target {
 		return Attempt{}, fmt.Errorf("%w: terminal attempt states are immutable", ErrAttemptStateConflict)
 	}
-	var category any
-	var errorJSON any
-	if failure != nil {
-		if !failure.Category.Valid() || failure.Message == "" {
-			return Attempt{}, fmt.Errorf("attempt failure must use a typed category and sanitized message")
-		}
-		encoded, err := json.Marshal(map[string]any{
-			"message":    failure.Message,
-			"field":      failure.Field,
-			"checkpoint": failure.Checkpoint,
-		})
-		if err != nil {
-			return Attempt{}, fmt.Errorf("encode attempt failure: %w", err)
-		}
-		category = failure.Category
-		errorJSON = string(encoded)
+	category, errorJSON, err := attemptFailureColumns(target, failure)
+	if err != nil {
+		return Attempt{}, err
 	}
 	now := service.now().UTC().Format(time.RFC3339Nano)
 	result, err := service.repository.database.ExecContext(ctx, `
@@ -302,7 +289,25 @@ func (service *Service) FinishAttempt(
 }
 
 func (service *Service) Transition(ctx context.Context, input TransitionInput) (Job, Event, error) {
-	return service.transition(ctx, input, nil)
+	return service.transition(ctx, input, nil, nil)
+}
+
+func (service *Service) FinishAttemptWithTransition(
+	ctx context.Context,
+	input TransitionInput,
+	target AttemptState,
+	failure *workflow.TypedError,
+) (Job, Event, error) {
+	if (input.Target == workflow.StateFailed && target != AttemptStateFailed) ||
+		(input.Target == workflow.StateCancelled && target != AttemptStateCancelled) ||
+		(input.Target != workflow.StateFailed && input.Target != workflow.StateCancelled) {
+		return Job{}, Event{}, fmt.Errorf("attempt finish must match failed or cancelled job transition")
+	}
+	return service.transition(ctx, input, nil, &attemptFinishInput{
+		Expected: AttemptStateRunning,
+		Target:   target,
+		Failure:  failure,
+	})
 }
 
 func (service *Service) PauseWithCheckpoint(
@@ -310,37 +315,58 @@ func (service *Service) PauseWithCheckpoint(
 	input TransitionInput,
 	checkpoint map[string]any,
 ) (Job, Event, error) {
-	if input.Target != workflow.StatePaused ||
-		(input.Category != workflow.ErrorStaleRemoteConfig && input.Category != workflow.ErrorManualRequired) {
-		return Job{}, Event{}, fmt.Errorf("checkpoint pause requires a resumable category and paused target")
+	if input.Target != workflow.StatePaused || input.Category != workflow.ErrorStaleRemoteConfig {
+		return Job{}, Event{}, fmt.Errorf("checkpoint pause requires stale remote config and paused target")
 	}
-	if len(checkpoint) == 0 {
-		return Job{}, Event{}, fmt.Errorf("checkpoint pause requires checkpoint data")
-	}
-	for _, field := range []string{"profileValues", "runValues"} {
-		configured, exists := checkpoint[field]
-		if !exists {
-			continue
-		}
-		values, ok := configured.(map[string]any)
-		if !ok {
-			return Job{}, Event{}, fmt.Errorf("job checkpoint %s must be a configuration object", field)
-		}
-		if err := profiles.ValidatePersistentConfig(values); err != nil {
-			return Job{}, Event{}, fmt.Errorf("validate job checkpoint %s: %w", field, err)
-		}
-	}
-	checkpointJSON, err := canonicalObject(checkpoint)
+	checkpointJSON, kind, err := validateAndEncodeCheckpoint(checkpoint)
 	if err != nil {
 		return Job{}, Event{}, err
 	}
-	return service.transition(ctx, input, &checkpointJSON)
+	if kind != CheckpointKindWizardStaleOption {
+		return Job{}, Event{}, fmt.Errorf("preflight checkpoint pause requires wizard stale-option kind")
+	}
+	return service.transition(ctx, input, &checkpointJSON, nil)
+}
+
+func (service *Service) PauseAttemptWithCheckpoint(
+	ctx context.Context,
+	input TransitionInput,
+	checkpoint map[string]any,
+	failure *workflow.TypedError,
+) (Job, Event, error) {
+	if input.Target != workflow.StatePaused || failure == nil ||
+		failure.Category != input.Category ||
+		(input.Category != workflow.ErrorStaleRemoteConfig && input.Category != workflow.ErrorManualRequired) {
+		return Job{}, Event{}, fmt.Errorf("attempt checkpoint pause requires a matching resumable failure")
+	}
+	if err := failure.Validate(); err != nil {
+		return Job{}, Event{}, err
+	}
+	checkpointJSON, kind, err := validateAndEncodeCheckpoint(checkpoint)
+	if err != nil {
+		return Job{}, Event{}, err
+	}
+	if kind != CheckpointKindWorkerManualRequired {
+		return Job{}, Event{}, fmt.Errorf("attempt checkpoint pause requires worker manual kind")
+	}
+	return service.transition(ctx, input, &checkpointJSON, &attemptFinishInput{
+		Expected: AttemptStateRunning,
+		Target:   AttemptStateFailed,
+		Failure:  failure,
+	})
+}
+
+type attemptFinishInput struct {
+	Expected AttemptState
+	Target   AttemptState
+	Failure  *workflow.TypedError
 }
 
 func (service *Service) transition(
 	ctx context.Context,
 	input TransitionInput,
 	checkpointJSON *string,
+	finish *attemptFinishInput,
 ) (Job, Event, error) {
 	if _, err := service.machine.Transition(input.Expected, input.Target); err != nil {
 		return Job{}, Event{}, err
@@ -351,6 +377,18 @@ func (service *Service) transition(
 	}
 	if input.Category != "" && !input.Category.Valid() {
 		return Job{}, Event{}, fmt.Errorf("transition event has unsupported error category")
+	}
+	var finishCategory any
+	var finishErrorJSON any
+	if finish != nil {
+		if finish.Expected != AttemptStateRunning || !finish.Target.terminal() {
+			return Job{}, Event{}, fmt.Errorf("attempt transition finish requires running to terminal state")
+		}
+		var err error
+		finishCategory, finishErrorJSON, err = attemptFailureColumns(finish.Target, finish.Failure)
+		if err != nil {
+			return Job{}, Event{}, err
+		}
 	}
 	payloadJSON, err := canonicalObject(input.Payload)
 	if err != nil {
@@ -386,6 +424,25 @@ func (service *Service) transition(
 		}
 		if attemptCount != 1 {
 			return fmt.Errorf("attempt %q does not belong to job %q", input.AttemptID, input.JobID)
+		}
+		if finish != nil {
+			result, err := transaction.ExecContext(ctx, `
+				UPDATE attempts
+				SET state = ?, error_category = ?, error_json = ?, finished_at = ?
+				WHERE id = ? AND job_id = ? AND state = ?`,
+				finish.Target, finishCategory, finishErrorJSON, now,
+				input.AttemptID, input.JobID, finish.Expected,
+			)
+			if err != nil {
+				return fmt.Errorf("finish attempt with job transition: %w", err)
+			}
+			affected, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("count attempt transition finish: %w", err)
+			}
+			if affected != 1 {
+				return fmt.Errorf("%w for %q", ErrAttemptStateConflict, input.AttemptID)
+			}
 		}
 		if err := transaction.QueryRowContext(ctx,
 			"SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE attempt_id = ?",
@@ -462,6 +519,60 @@ func (service *Service) transition(
 		return Job{}, Event{}, err
 	}
 	return updated, event, nil
+}
+
+func attemptFailureColumns(target AttemptState, failure *workflow.TypedError) (any, any, error) {
+	if failure == nil {
+		if target == AttemptStateFailed {
+			return nil, nil, fmt.Errorf("failed attempt requires a typed failure")
+		}
+		return nil, nil, nil
+	}
+	if target != AttemptStateFailed {
+		return nil, nil, fmt.Errorf("typed failure requires failed attempt state")
+	}
+	if err := failure.Validate(); err != nil {
+		return nil, nil, fmt.Errorf("validate attempt failure: %w", err)
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"message":    failure.Message,
+		"field":      failure.Field,
+		"reasonCode": failure.ReasonCode,
+		"checkpoint": failure.Checkpoint,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode attempt failure: %w", err)
+	}
+	return failure.Category, string(encoded), nil
+}
+
+func validateAndEncodeCheckpoint(checkpoint map[string]any) (string, CheckpointKind, error) {
+	if len(checkpoint) == 0 {
+		return "", "", fmt.Errorf("checkpoint pause requires checkpoint data")
+	}
+	encoded, err := json.Marshal(checkpoint)
+	if err != nil {
+		return "", "", fmt.Errorf("encode checkpoint envelope: %w", err)
+	}
+	envelope, err := DecodeCheckpointEnvelope(string(encoded))
+	if err != nil {
+		return "", "", err
+	}
+	for _, field := range []string{"profileValues", "runValues"} {
+		configured, exists := envelope.Payload[field]
+		if !exists {
+			continue
+		}
+		values, ok := configured.(map[string]any)
+		if !ok {
+			return "", "", fmt.Errorf("job checkpoint %s must be a configuration object", field)
+		}
+		if err := profiles.ValidatePersistentConfig(values); err != nil {
+			return "", "", fmt.Errorf("validate job checkpoint %s: %w", field, err)
+		}
+	}
+	canonical, err := canonicalObject(envelope.Document())
+	return canonical, envelope.Kind, err
 }
 
 func (service *Service) RecordEvent(ctx context.Context, input RecordEventInput) (Event, error) {

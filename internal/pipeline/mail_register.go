@@ -397,13 +397,65 @@ func parseWorkerSecretReference(raw string) (secrets.Reference, error) {
 }
 
 func requireSucceeded(result contracts.JobResult) error {
-	if result.Status == "succeeded" {
+	switch result.Status {
+	case "succeeded":
+		if result.Error != nil || result.Retry != (contracts.RetryAdvice{}) {
+			return invalidWorkerFailure()
+		}
 		return nil
+	case "cancelled":
+		if result.Error != nil || result.Retry != (contracts.RetryAdvice{}) {
+			return invalidWorkerFailure()
+		}
+		return context.Canceled
+	case "failed", "paused":
+	default:
+		return invalidWorkerFailure()
 	}
-	if result.Error != nil {
-		return fmt.Errorf("%s: %s", result.Error.Category, result.Error.Message)
+	if result.Error == nil {
+		return invalidWorkerFailure()
 	}
-	return fmt.Errorf("worker returned status %q", result.Status)
+	category := workflow.ErrorCategory(result.Error.Category)
+	if result.Retry.DelayMS < 0 || (!result.Retry.Recommended && result.Retry.DelayMS != 0) ||
+		result.Error.Retryable != result.Retry.Recommended ||
+		(result.Retry.Category != "" && result.Retry.Category != result.Error.Category) ||
+		(result.Retry.Recommended && category != workflow.ErrorTransientNetwork) {
+		return invalidWorkerFailure()
+	}
+	failure := &workflow.TypedError{
+		Category:   category,
+		Message:    result.Error.Message,
+		Field:      workerFailureDetail(result.Error.Details, "field"),
+		Checkpoint: result.Retry.ResumeCheckpoint,
+	}
+	failure.ReasonCode = workerFailureDetail(result.Error.Details, "reasonCode")
+	if failure.ReasonCode == "" {
+		failure.ReasonCode = workerFailureDetail(result.Error.Details, "code")
+	}
+	if result.Status == "paused" &&
+		category != workflow.ErrorManualRequired && category != workflow.ErrorStaleRemoteConfig {
+		return invalidWorkerFailure()
+	}
+	if result.Retry.ResumeCheckpoint != "" &&
+		category != workflow.ErrorManualRequired && category != workflow.ErrorStaleRemoteConfig {
+		return invalidWorkerFailure()
+	}
+	if err := failure.Validate(); err != nil {
+		return invalidWorkerFailure()
+	}
+	return failure
+}
+
+func workerFailureDetail(details map[string]any, field string) string {
+	value, _ := details[field].(string)
+	return value
+}
+
+func invalidWorkerFailure() error {
+	return &workflow.TypedError{
+		Category: workflow.ErrorFatal,
+		Message:  "worker returned invalid failure metadata",
+	}
 }
 
 func resultDocument(result contracts.JobResult) (map[string]any, error) {

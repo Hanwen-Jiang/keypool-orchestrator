@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"regexp"
 )
 
 type ErrorCategory string
@@ -14,6 +15,12 @@ const (
 	ErrorUnsupportedCapability ErrorCategory = "unsupported_capability"
 	ErrorManualRequired        ErrorCategory = "manual_required"
 	ErrorFatal                 ErrorCategory = "fatal"
+)
+
+var (
+	typedErrorFieldPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
+	typedErrorReasonPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+	typedErrorCheckpointPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
 )
 
 func (category ErrorCategory) Valid() bool {
@@ -34,6 +41,7 @@ type TypedError struct {
 	Category   ErrorCategory
 	Message    string
 	Field      string
+	ReasonCode string
 	Checkpoint string
 	Cause      error
 }
@@ -52,17 +60,34 @@ func (failure *TypedError) Unwrap() error {
 	return failure.Cause
 }
 
-func (failure *TypedError) validate() error {
+func (failure *TypedError) Validate() error {
 	if failure == nil {
 		return fmt.Errorf("typed workflow error is required")
 	}
-	if !failure.Category.Valid() || failure.Message == "" {
+	if !failure.Category.Valid() || failure.Message == "" || len(failure.Message) > 2048 {
 		return fmt.Errorf("typed workflow error category and message are required")
+	}
+	if failure.Field != "" && !typedErrorFieldPattern.MatchString(failure.Field) {
+		return fmt.Errorf("typed workflow error field is invalid")
+	}
+	if failure.ReasonCode != "" && !typedErrorReasonPattern.MatchString(failure.ReasonCode) {
+		return fmt.Errorf("typed workflow error reason code is invalid")
+	}
+	if failure.Checkpoint != "" && !typedErrorCheckpointPattern.MatchString(failure.Checkpoint) {
+		return fmt.Errorf("typed workflow error checkpoint is invalid")
 	}
 	if (failure.Category == ErrorStaleRemoteConfig || failure.Category == ErrorManualRequired) && failure.Checkpoint == "" {
 		return fmt.Errorf("%s error requires a resumable checkpoint", failure.Category)
 	}
+	if failure.Checkpoint != "" &&
+		failure.Category != ErrorStaleRemoteConfig && failure.Category != ErrorManualRequired {
+		return fmt.Errorf("non-resumable typed workflow error cannot include a checkpoint")
+	}
 	return nil
+}
+
+func (failure *TypedError) validate() error {
+	return failure.Validate()
 }
 
 type ErrorAction string
@@ -93,7 +118,7 @@ func (policy ErrorPolicy) Decide(err error, attemptNumber int) (ErrorDecision, e
 	if !errors.As(err, &failure) {
 		return ErrorDecision{}, fmt.Errorf("workflow error must use a typed category")
 	}
-	if err := failure.validate(); err != nil {
+	if err := failure.Validate(); err != nil {
 		return ErrorDecision{}, err
 	}
 	decision := ErrorDecision{Category: failure.Category}

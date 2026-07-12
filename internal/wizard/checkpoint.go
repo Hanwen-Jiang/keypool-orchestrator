@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
@@ -24,8 +25,42 @@ type Checkpoint struct {
 	OptionSnapshot    keyconfig.OptionSnapshot `json:"optionSnapshot"`
 }
 
+func (checkpoint Checkpoint) Envelope() (jobs.CheckpointEnvelope, error) {
+	if err := checkpoint.Validate(); err != nil {
+		return jobs.CheckpointEnvelope{}, err
+	}
+	encoded, err := json.Marshal(checkpoint)
+	if err != nil {
+		return jobs.CheckpointEnvelope{}, fmt.Errorf("encode repair checkpoint: %w", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		return jobs.CheckpointEnvelope{}, fmt.Errorf("decode repair checkpoint payload: %w", err)
+	}
+	envelope, err := jobs.NewCheckpointEnvelope(jobs.CheckpointKindWizardStaleOption, payload)
+	if err != nil {
+		return jobs.CheckpointEnvelope{}, fmt.Errorf("wrap repair checkpoint: %w", err)
+	}
+	return envelope, nil
+}
+
 func DecodeCheckpoint(raw string) (Checkpoint, error) {
-	decoder := json.NewDecoder(strings.NewReader(raw))
+	envelope, _, err := jobs.DecodeCheckpointEnvelopeCompatible(raw)
+	if err != nil {
+		return Checkpoint{}, fmt.Errorf("decode repair checkpoint envelope: %w", err)
+	}
+	if envelope.Kind != jobs.CheckpointKindWizardStaleOption {
+		return Checkpoint{}, fmt.Errorf("checkpoint is not a wizard stale-option checkpoint")
+	}
+	return DecodeCheckpointPayload(envelope.Payload)
+}
+
+func DecodeCheckpointPayload(payload map[string]any) (Checkpoint, error) {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return Checkpoint{}, fmt.Errorf("encode repair checkpoint payload: %w", err)
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
 	decoder.DisallowUnknownFields()
 	var checkpoint Checkpoint
 	if err := decoder.Decode(&checkpoint); err != nil {

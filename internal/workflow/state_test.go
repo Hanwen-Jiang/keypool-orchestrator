@@ -152,6 +152,7 @@ func TestErrorPolicyRequiresPauseCheckpointAndRejectsUnknownCategory(t *testing.
 	for _, failure := range []*TypedError{
 		{Category: ErrorStaleRemoteConfig, Message: "missing checkpoint"},
 		{Category: ErrorManualRequired, Message: "missing checkpoint"},
+		{Category: ErrorInvalidConfig, Message: "unexpected checkpoint", Checkpoint: "invalid.config"},
 		{Category: ErrorCategory("unknown"), Message: "unknown category"},
 	} {
 		if _, err := policy.Decide(failure, 1); err == nil {

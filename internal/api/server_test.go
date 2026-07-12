@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -242,16 +244,14 @@ func TestServerRefusesToBypassPersistedStaleOptionCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enter checkpoint API preflight: %v", err)
 	}
+	envelope := apiWizardCheckpointEnvelope(t, revisionID)
 	job, _, err = jobService.PauseWithCheckpoint(context.Background(), jobs.TransitionInput{
 		JobID: job.ID, AttemptID: attempt.ID,
 		Expected: workflow.StatePreflight, Target: workflow.StatePaused,
 		Stage: "fixture.stale_option", Severity: jobs.EventSeverityWarn,
 		Category: workflow.ErrorStaleRemoteConfig,
 		Message:  "fixture stale option", Payload: map[string]any{},
-	}, map[string]any{
-		"category": "stale_remote_config",
-		"nodeId":   "sinks.panel.destination_group",
-	})
+	}, envelope.Document())
 	if err != nil {
 		t.Fatalf("pause checkpoint API job: %v", err)
 	}
@@ -276,12 +276,84 @@ func TestServerRefusesToBypassPersistedStaleOptionCheckpoint(t *testing.T) {
 	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON == "" {
 		t.Fatalf("API bypass changed checkpoint job=%#v", reloaded)
 	}
+	manualEnvelope, err := jobs.NewWorkerManualCheckpoint(
+		"github.challenge", "registration", "github_challenge",
+	)
+	if err != nil {
+		t.Fatalf("create API worker manual checkpoint: %v", err)
+	}
+	manualJSON, err := json.Marshal(manualEnvelope.Document())
+	if err != nil {
+		t.Fatalf("encode API worker manual checkpoint: %v", err)
+	}
+	if _, err := databaseHandle.Exec(
+		`UPDATE jobs SET checkpoint_json = ? WHERE id = ?`, string(manualJSON), job.ID,
+	); err != nil {
+		t.Fatalf("replace API checkpoint kind: %v", err)
+	}
+	response = performAPIRequest(
+		t, server, http.MethodPost, "/v1/runs/"+job.ID+"/resume", nil, "Bearer "+authValue, "",
+	)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "run_requires_manual_action") {
+		t.Fatalf("worker checkpoint API status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	malformedWizard := `{"kind":"wizard.stale-option","version":"v1","payload":{"category":"stale_remote_config"}}`
+	if _, err := databaseHandle.Exec(
+		`UPDATE jobs SET checkpoint_json = ? WHERE id = ?`, malformedWizard, job.ID,
+	); err != nil {
+		t.Fatalf("replace API checkpoint with malformed wizard payload: %v", err)
+	}
+	response = performAPIRequest(
+		t, server, http.MethodPost, "/v1/runs/"+job.ID+"/resume", nil, "Bearer "+authValue, "",
+	)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "run_checkpoint_invalid") {
+		t.Fatalf("malformed wizard API status=%d body=%s", response.Code, response.Body.String())
+	}
+	reloaded, err = jobService.GetJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("reload malformed wizard API job: %v", err)
+	}
+	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON != malformedWizard {
+		t.Fatalf("malformed wizard API resume changed job=%#v", reloaded)
+	}
 }
 
 func openAPITestServer(t *testing.T) (*Server, *sql.DB, string, string) {
 	t.Helper()
 	enabled := true
 	return openAPITestServerWithDynamic(t, &enabled)
+}
+
+func apiWizardCheckpointEnvelope(t *testing.T, revisionID string) jobs.CheckpointEnvelope {
+	t.Helper()
+	values := map[string]any{
+		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"panel": map[string]any{"destination_group": "group-old"},
+		},
+	}
+	question := keyconfig.Question{
+		ID: "sinks.panel.destination_group", SourceID: "sink-fixture",
+		Type: "string", Label: "Destination group", Help: "Select a live group.",
+		Required: true, OptionSource: "sinks.panel.groups",
+	}
+	checkpoint := wizard.Checkpoint{
+		Category: workflow.ErrorStaleRemoteConfig, NodeID: question.ID, Question: question,
+		ProfileName: "fixture", ProfileRevisionID: revisionID, SchemaVersion: "v1",
+		ProfileValues: values, RunValues: values,
+		OptionSnapshot: keyconfig.OptionSnapshot{
+			Source: question.OptionSource, RevisionSHA256: strings.Repeat("9", 64),
+			FetchedAt: apiTestTime, Options: []keyconfig.Option{{ID: "group-new", Name: "New Group"}},
+		},
+	}
+	envelope, err := checkpoint.Envelope()
+	if err != nil {
+		t.Fatalf("create API wizard checkpoint envelope: %v", err)
+	}
+	return envelope
 }
 
 func openAPITestServerWithDynamic(

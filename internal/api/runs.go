@@ -8,6 +8,7 @@ import (
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -106,7 +107,27 @@ func (server *Server) handleResumeRun(writer http.ResponseWriter, request *http.
 		return
 	}
 	if job.CheckpointJSON != "" {
-		writeError(writer, http.StatusConflict, "run_requires_interactive_repair")
+		envelope, _, decodeErr := jobs.DecodeCheckpointEnvelopeCompatible(job.CheckpointJSON)
+		if decodeErr != nil {
+			writeError(writer, http.StatusConflict, "run_checkpoint_invalid")
+			return
+		}
+		switch envelope.Kind {
+		case jobs.CheckpointKindWizardStaleOption:
+			if _, err := wizard.DecodeCheckpointPayload(envelope.Payload); err != nil {
+				writeError(writer, http.StatusConflict, "run_checkpoint_invalid")
+				return
+			}
+			writeError(writer, http.StatusConflict, "run_requires_interactive_repair")
+		case jobs.CheckpointKindWorkerManualRequired:
+			if _, err := jobs.DecodeWorkerManualCheckpoint(envelope); err != nil {
+				writeError(writer, http.StatusConflict, "run_checkpoint_invalid")
+				return
+			}
+			writeError(writer, http.StatusConflict, "run_requires_manual_action")
+		default:
+			writeError(writer, http.StatusConflict, "run_checkpoint_invalid")
+		}
 		return
 	}
 	if job.State != workflow.StatePaused {

@@ -13,6 +13,7 @@ import (
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -203,7 +204,24 @@ func (operator *DatabaseRunOperator) Resume(ctx context.Context, runID string) (
 		return RunProjection{}, fmt.Errorf("run %q is terminal", runID)
 	}
 	if job.CheckpointJSON != "" {
-		return RunProjection{}, fmt.Errorf("run %q requires interactive repair through poolctl", runID)
+		envelope, _, err := jobs.DecodeCheckpointEnvelopeCompatible(job.CheckpointJSON)
+		if err != nil {
+			return RunProjection{}, fmt.Errorf("run %q has an invalid checkpoint", runID)
+		}
+		switch envelope.Kind {
+		case jobs.CheckpointKindWizardStaleOption:
+			if _, err := wizard.DecodeCheckpointPayload(envelope.Payload); err != nil {
+				return RunProjection{}, fmt.Errorf("run %q has an invalid checkpoint", runID)
+			}
+			return RunProjection{}, fmt.Errorf("run %q requires interactive repair through poolctl", runID)
+		case jobs.CheckpointKindWorkerManualRequired:
+			if _, err := jobs.DecodeWorkerManualCheckpoint(envelope); err != nil {
+				return RunProjection{}, fmt.Errorf("run %q has an invalid checkpoint", runID)
+			}
+			return RunProjection{}, fmt.Errorf("run %q requires worker manual action", runID)
+		default:
+			return RunProjection{}, fmt.Errorf("run %q has an unsupported checkpoint", runID)
+		}
 	}
 	if job.State != workflow.StatePaused {
 		return projectRun(job), nil

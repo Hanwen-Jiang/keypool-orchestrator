@@ -14,6 +14,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -198,16 +199,14 @@ func TestDatabaseRunOperatorRefusesCheckpointResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enter MCP checkpoint preflight: %v", err)
 	}
+	envelope := mcpWizardCheckpointEnvelope(t, job.ProfileRevisionID, now)
 	job, _, err = jobService.PauseWithCheckpoint(context.Background(), jobs.TransitionInput{
 		JobID: job.ID, AttemptID: attempt.ID,
 		Expected: workflow.StatePreflight, Target: workflow.StatePaused,
 		Stage: "fixture.stale_option", Severity: jobs.EventSeverityWarn,
 		Category: workflow.ErrorStaleRemoteConfig,
 		Message:  "fixture stale option", Payload: map[string]any{},
-	}, map[string]any{
-		"category": "stale_remote_config",
-		"nodeId":   "sinks.panel.destination_group",
-	})
+	}, envelope.Document())
 	if err != nil {
 		t.Fatalf("pause MCP checkpoint run: %v", err)
 	}
@@ -224,6 +223,76 @@ func TestDatabaseRunOperatorRefusesCheckpointResume(t *testing.T) {
 	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON == "" {
 		t.Fatalf("MCP bypass changed checkpoint run=%#v", reloaded)
 	}
+	manualEnvelope, err := jobs.NewWorkerManualCheckpoint(
+		"github.challenge", "registration", "github_challenge",
+	)
+	if err != nil {
+		t.Fatalf("create MCP worker manual checkpoint: %v", err)
+	}
+	manualJSON, err := json.Marshal(manualEnvelope.Document())
+	if err != nil {
+		t.Fatalf("encode MCP worker manual checkpoint: %v", err)
+	}
+	if _, err := databaseHandle.Exec(
+		`UPDATE jobs SET checkpoint_json = ? WHERE id = ?`, string(manualJSON), job.ID,
+	); err != nil {
+		t.Fatalf("replace MCP checkpoint kind: %v", err)
+	}
+	if _, err := operator.Resume(context.Background(), job.ID); err == nil ||
+		!strings.Contains(err.Error(), "worker manual action") {
+		t.Fatalf("MCP worker checkpoint resume error=%v", err)
+	}
+
+	malformedWizard := `{"kind":"wizard.stale-option","version":"v1","payload":{"category":"stale_remote_config"}}`
+	if _, err := databaseHandle.Exec(
+		`UPDATE jobs SET checkpoint_json = ? WHERE id = ?`, malformedWizard, job.ID,
+	); err != nil {
+		t.Fatalf("replace MCP checkpoint with malformed wizard payload: %v", err)
+	}
+	if _, err := operator.Resume(context.Background(), job.ID); err == nil ||
+		!strings.Contains(err.Error(), "invalid checkpoint") {
+		t.Fatalf("MCP malformed wizard checkpoint error=%v", err)
+	}
+	reloaded, err = jobService.GetJob(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("reload malformed wizard MCP job: %v", err)
+	}
+	if reloaded.State != workflow.StatePaused || reloaded.CheckpointJSON != malformedWizard {
+		t.Fatalf("malformed wizard MCP resume changed job=%#v", reloaded)
+	}
+}
+
+func mcpWizardCheckpointEnvelope(
+	t *testing.T,
+	revisionID string,
+	now time.Time,
+) jobs.CheckpointEnvelope {
+	t.Helper()
+	values := map[string]any{
+		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"panel": map[string]any{"destination_group": "group-old"},
+		},
+	}
+	question := keyconfig.Question{
+		ID: "sinks.panel.destination_group", SourceID: "sink-fixture",
+		Type: "string", Label: "Destination group", Help: "Select a live group.",
+		Required: true, OptionSource: "sinks.panel.groups",
+	}
+	checkpoint := wizard.Checkpoint{
+		Category: workflow.ErrorStaleRemoteConfig, NodeID: question.ID, Question: question,
+		ProfileName: "fixture", ProfileRevisionID: revisionID, SchemaVersion: "v1",
+		ProfileValues: values, RunValues: values,
+		OptionSnapshot: keyconfig.OptionSnapshot{
+			Source: question.OptionSource, RevisionSHA256: strings.Repeat("9", 64),
+			FetchedAt: now, Options: []keyconfig.Option{{ID: "group-new", Name: "New Group"}},
+		},
+	}
+	envelope, err := checkpoint.Envelope()
+	if err != nil {
+		t.Fatalf("create MCP wizard checkpoint envelope: %v", err)
+	}
+	return envelope
 }
 
 type fixtureProfileReplayer struct {

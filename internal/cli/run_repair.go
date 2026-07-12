@@ -20,12 +20,9 @@ func (app *application) repairPausedRun(
 	databaseHandle *sql.DB,
 	jobService *jobs.Service,
 	job jobs.Job,
+	checkpoint wizard.Checkpoint,
 	configuredMode string,
 ) error {
-	checkpoint, err := wizard.DecodeCheckpoint(job.CheckpointJSON)
-	if err != nil {
-		return fmt.Errorf("load run repair checkpoint: %w", err)
-	}
 	repository := profiles.NewRepository(databaseHandle)
 	revision, err := repository.GetRevision(ctx, job.ProfileRevisionID)
 	if err != nil {

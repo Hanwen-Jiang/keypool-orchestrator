@@ -164,9 +164,32 @@ func (app *application) newRunResumeCommand() *cobra.Command {
 				if job.State != workflow.StatePaused {
 					return fmt.Errorf("run %q has a checkpoint outside paused state", job.ID)
 				}
-				return app.repairPausedRun(
-					command.Context(), command.InOrStdin(), databaseHandle, service, job, repairMode,
-				)
+				envelope, _, err := jobs.DecodeCheckpointEnvelopeCompatible(job.CheckpointJSON)
+				if err != nil {
+					return fmt.Errorf("load run checkpoint: %w", err)
+				}
+				switch envelope.Kind {
+				case jobs.CheckpointKindWizardStaleOption:
+					checkpoint, err := wizard.DecodeCheckpointPayload(envelope.Payload)
+					if err != nil {
+						return fmt.Errorf("load run repair checkpoint: %w", err)
+					}
+					return app.repairPausedRun(
+						command.Context(), command.InOrStdin(), databaseHandle, service, job,
+						checkpoint, repairMode,
+					)
+				case jobs.CheckpointKindWorkerManualRequired:
+					checkpoint, err := jobs.DecodeWorkerManualCheckpoint(envelope)
+					if err != nil {
+						return fmt.Errorf("load worker manual checkpoint: %w", err)
+					}
+					return fmt.Errorf(
+						"run %q requires worker manual action at checkpoint %q before it can resume",
+						job.ID, checkpoint.ResumeCheckpoint,
+					)
+				default:
+					return fmt.Errorf("run %q has an unsupported checkpoint kind", job.ID)
+				}
 			}
 			if job.State == workflow.StatePaused {
 				attempt, err := service.LatestAttempt(command.Context(), job.ID)

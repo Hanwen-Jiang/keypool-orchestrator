@@ -182,6 +182,54 @@ func TestRunResumeDeclinePreservesCheckpointAndProfileHistory(t *testing.T) {
 	}
 }
 
+func TestRunResumeExplainsWorkerManualCheckpointWithoutWizardRepair(t *testing.T) {
+	fixture := prepareStaleSub2APIRun(t)
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(fixture.dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open worker checkpoint database: %v", err)
+	}
+	workerCheckpoint := `{"kind":"worker.manual-required","version":"v1","payload":{"resumeCheckpoint":"github.challenge","field":"registration","reasonCode":"github_challenge"}}`
+	if _, err := databaseHandle.Exec(`UPDATE jobs SET checkpoint_json = ? WHERE id = ?`, workerCheckpoint, fixture.jobID); err != nil {
+		_ = databaseHandle.Close()
+		t.Fatalf("replace stale checkpoint with worker checkpoint: %v", err)
+	}
+	if err := databaseHandle.Close(); err != nil {
+		t.Fatalf("close worker checkpoint database: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: fixture.dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader("run-only\ngroup-new\nyes\n"))
+	root.SetArgs([]string{"run", "resume", fixture.jobID})
+	err = root.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "worker manual action") ||
+		!strings.Contains(err.Error(), "github.challenge") ||
+		strings.Contains(err.Error(), "repair checkpoint") {
+		t.Fatalf("worker checkpoint resume error=%v stdout=%s stderr=%s", err, stdout.String(), stderr.String())
+	}
+
+	databaseHandle, err = database.Open(
+		context.Background(), filepath.Join(fixture.dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("reopen worker checkpoint database: %v", err)
+	}
+	defer databaseHandle.Close()
+	job, err := jobs.NewService(databaseHandle, jobs.ServiceOptions{}).GetJob(context.Background(), fixture.jobID)
+	if err != nil {
+		t.Fatalf("reload worker checkpoint job: %v", err)
+	}
+	if job.State != workflow.StatePaused || job.CheckpointJSON != workerCheckpoint {
+		t.Fatalf("worker checkpoint resume changed job=%#v", job)
+	}
+}
+
 type staleSub2APIRunFixture struct {
 	dataDirectory      string
 	jobID              string
@@ -320,13 +368,18 @@ func prepareStaleSub2APIRun(t *testing.T) *staleSub2APIRunFixture {
 		_ = databaseHandle.Close()
 		t.Fatalf("decode stale checkpoint document: %v", err)
 	}
+	envelope, err := jobs.NewCheckpointEnvelope(jobs.CheckpointKindWizardStaleOption, checkpointDocument)
+	if err != nil {
+		_ = databaseHandle.Close()
+		t.Fatalf("wrap stale checkpoint document: %v", err)
+	}
 	if _, _, err := service.PauseWithCheckpoint(context.Background(), jobs.TransitionInput{
 		JobID: job.ID, AttemptID: attempt.ID,
 		Expected: workflow.StatePreflight, Target: workflow.StatePaused,
 		Stage: "preflight.stale_option", Severity: jobs.EventSeverityWarn,
 		Category: workflow.ErrorStaleRemoteConfig,
 		Message:  "remote option requires repair", Payload: map[string]any{"nodeId": question.ID},
-	}, checkpointDocument); err != nil {
+	}, envelope.Document()); err != nil {
 		_ = databaseHandle.Close()
 		t.Fatalf("persist stale run checkpoint: %v", err)
 	}

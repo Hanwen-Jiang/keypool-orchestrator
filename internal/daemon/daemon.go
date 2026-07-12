@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -37,14 +36,15 @@ type AcquisitionResult struct {
 }
 
 type Options struct {
-	Runner              Runner
-	SinkResolver        SinkResolver
-	Now                 func() time.Time
-	RetryDelay          time.Duration
-	MaxDeliveryAttempts int
-	Scheduler           SchedulerLoop
-	PreflightValidator  PreflightValidator
-	PollInterval        time.Duration
+	Runner                 Runner
+	SinkResolver           SinkResolver
+	Now                    func() time.Time
+	RetryDelay             time.Duration
+	MaxDeliveryAttempts    int
+	MaxAcquisitionAttempts int
+	Scheduler              SchedulerLoop
+	PreflightValidator     PreflightValidator
+	PollInterval           time.Duration
 }
 
 type RecoverySummary struct {
@@ -60,6 +60,8 @@ type Daemon struct {
 	scheduler          SchedulerLoop
 	preflightValidator PreflightValidator
 	pollInterval       time.Duration
+	errorPolicy        workflow.ErrorPolicy
+	now                func() time.Time
 }
 
 func New(databaseHandle *sql.DB, options Options) *Daemon {
@@ -67,10 +69,18 @@ func New(databaseHandle *sql.DB, options Options) *Daemon {
 	if pollInterval <= 0 {
 		pollInterval = 500 * time.Millisecond
 	}
+	maxAcquisitionAttempts := options.MaxAcquisitionAttempts
+	if maxAcquisitionAttempts <= 0 {
+		maxAcquisitionAttempts = 3
+	}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Daemon{
-		jobs: jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: options.Now}),
+		jobs: jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: now}),
 		outbox: sinks.NewOutbox(databaseHandle, sinks.OutboxOptions{
-			Now:         options.Now,
+			Now:         now,
 			RetryDelay:  options.RetryDelay,
 			MaxAttempts: options.MaxDeliveryAttempts,
 		}),
@@ -79,6 +89,8 @@ func New(databaseHandle *sql.DB, options Options) *Daemon {
 		scheduler:          options.Scheduler,
 		preflightValidator: options.PreflightValidator,
 		pollInterval:       pollInterval,
+		errorPolicy:        workflow.ErrorPolicy{MaxTransientAttempts: maxAcquisitionAttempts},
+		now:                now,
 	}
 }
 
@@ -220,7 +232,7 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 		}
 		acquired, err := daemon.runner.Run(ctx, job, attempt)
 		if err != nil {
-			return fmt.Errorf("run acquisition worker: %w", err)
+			return daemon.handleAcquisitionError(ctx, job, attempt, err)
 		}
 		if acquired.ResourceOnly {
 			if acquired.Credential.ID != "" || len(acquired.Deliveries) != 0 {
@@ -341,18 +353,109 @@ func (daemon *Daemon) ensureRunningAttempt(
 }
 
 func checkpointDocument(checkpoint wizard.Checkpoint) (map[string]any, error) {
-	if err := checkpoint.Validate(); err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(checkpoint)
+	envelope, err := checkpoint.Envelope()
 	if err != nil {
-		return nil, fmt.Errorf("encode preflight checkpoint: %w", err)
+		return nil, fmt.Errorf("prepare preflight checkpoint: %w", err)
 	}
-	var document map[string]any
-	if err := json.Unmarshal(encoded, &document); err != nil {
-		return nil, fmt.Errorf("decode preflight checkpoint document: %w", err)
+	return envelope.Document(), nil
+}
+
+func (daemon *Daemon) handleAcquisitionError(
+	ctx context.Context,
+	job jobs.Job,
+	attempt jobs.Attempt,
+	runErr error,
+) error {
+	if errors.Is(runErr, context.Canceled) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		_, _, err := daemon.jobs.FinishAttemptWithTransition(ctx, jobs.TransitionInput{
+			JobID: job.ID, AttemptID: attempt.ID,
+			Expected: job.State, Target: workflow.StateCancelled,
+			Stage: "acquisition.cancelled", Severity: jobs.EventSeverityWarn,
+			Message: "acquisition was cancelled", Payload: map[string]any{},
+		}, jobs.AttemptStateCancelled, nil)
+		return err
 	}
-	return document, nil
+	failure, typed := acquisitionTypedError(runErr)
+	if !typed {
+		return fmt.Errorf("run acquisition worker: %w", runErr)
+	}
+	decision, err := daemon.errorPolicy.Decide(failure, attempt.Number)
+	if err != nil {
+		failure = &workflow.TypedError{
+			Category: workflow.ErrorFatal,
+			Message:  "acquisition returned invalid failure metadata",
+		}
+		decision, err = daemon.errorPolicy.Decide(failure, attempt.Number)
+		if err != nil {
+			return err
+		}
+	}
+	switch decision.Action {
+	case workflow.ErrorActionRetry:
+		if _, err := daemon.jobs.FinishAttempt(
+			ctx, attempt.ID, jobs.AttemptStateRunning, jobs.AttemptStateFailed, failure,
+		); err != nil {
+			return err
+		}
+		_, err := daemon.jobs.RecordEvent(ctx, jobs.RecordEventInput{
+			JobID: job.ID, AttemptID: attempt.ID, Stage: "acquisition.retry",
+			Timestamp: daemon.jobsNow(), Severity: jobs.EventSeverityWarn,
+			Category: failure.Category, Message: "acquisition will retry in a new attempt",
+			Payload: map[string]any{"attemptNumber": attempt.Number},
+		})
+		return err
+	case workflow.ErrorActionPause:
+		envelope, err := jobs.NewWorkerManualCheckpoint(
+			failure.Checkpoint, failure.Field, failure.ReasonCode,
+		)
+		if err != nil {
+			return err
+		}
+		_, _, err = daemon.jobs.PauseAttemptWithCheckpoint(ctx, jobs.TransitionInput{
+			JobID: job.ID, AttemptID: attempt.ID,
+			Expected: job.State, Target: workflow.StatePaused,
+			Stage: "acquisition.manual_required", Severity: jobs.EventSeverityWarn,
+			Category: failure.Category, Message: "acquisition requires operator action",
+			Payload: map[string]any{
+				"field": failure.Field, "reasonCode": failure.ReasonCode,
+			},
+		}, envelope.Document(), failure)
+		return err
+	case workflow.ErrorActionFail:
+		_, _, err := daemon.jobs.FinishAttemptWithTransition(ctx, jobs.TransitionInput{
+			JobID: job.ID, AttemptID: attempt.ID,
+			Expected: job.State, Target: workflow.StateFailed,
+			Stage: "acquisition.failed", Severity: jobs.EventSeverityError,
+			Category: failure.Category, Message: "acquisition failed",
+			Payload: map[string]any{
+				"field": failure.Field, "reasonCode": failure.ReasonCode,
+			},
+		}, jobs.AttemptStateFailed, failure)
+		return err
+	default:
+		return fmt.Errorf("acquisition error policy returned unsupported action %q", decision.Action)
+	}
+}
+
+func acquisitionTypedError(err error) (*workflow.TypedError, bool) {
+	var failure *workflow.TypedError
+	if !errors.As(err, &failure) {
+		return nil, false
+	}
+	if failure.Validate() == nil {
+		return failure, true
+	}
+	return &workflow.TypedError{
+		Category: workflow.ErrorFatal,
+		Message:  "acquisition returned invalid failure metadata",
+	}, true
+}
+
+func (daemon *Daemon) jobsNow() time.Time {
+	return daemon.now().UTC()
 }
 
 func (daemon *Daemon) reconcileCommittedResult(ctx context.Context, job jobs.Job) (jobs.Job, error) {

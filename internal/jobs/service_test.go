@@ -155,7 +155,10 @@ func TestAttemptsIncrementAndFinishWithCompareAndSwap(t *testing.T) {
 	if finished.State != AttemptStateInterrupted || finished.FinishedAt == "" {
 		t.Fatalf("finished attempt=%#v", finished)
 	}
-	if _, err := service.FinishAttempt(ctx, first.ID, AttemptStateRunning, AttemptStateFailed, nil); !errors.Is(err, ErrAttemptStateConflict) {
+	if _, err := service.FinishAttempt(
+		ctx, first.ID, AttemptStateRunning, AttemptStateFailed,
+		&workflow.TypedError{Category: workflow.ErrorFatal, Message: "stale attempt finish"},
+	); !errors.Is(err, ErrAttemptStateConflict) {
 		t.Fatalf("stale attempt finish error=%v", err)
 	}
 	if _, err := service.FinishAttempt(ctx, first.ID, AttemptStateInterrupted, AttemptStateFailed, nil); !errors.Is(err, ErrAttemptStateConflict) {
@@ -341,9 +344,13 @@ func TestPauseWithCheckpointPersistsStateEventAndCheckpointAtomically(t *testing
 	if err != nil {
 		t.Fatalf("enter checkpoint preflight: %v", err)
 	}
-	checkpoint := map[string]any{
+	payload := map[string]any{
 		"category": "stale_remote_config",
 		"nodeId":   "sinks.panel.destination_group",
+	}
+	envelope, err := NewCheckpointEnvelope(CheckpointKindWizardStaleOption, payload)
+	if err != nil {
+		t.Fatalf("create stale checkpoint envelope: %v", err)
 	}
 
 	paused, event, err := service.PauseWithCheckpoint(ctx, TransitionInput{
@@ -353,14 +360,14 @@ func TestPauseWithCheckpointPersistsStateEventAndCheckpointAtomically(t *testing
 		Category: workflow.ErrorStaleRemoteConfig,
 		Message:  "remote option requires repair",
 		Payload:  map[string]any{"nodeId": "sinks.panel.destination_group"},
-	}, checkpoint)
+	}, envelope.Document())
 	if err != nil {
 		t.Fatalf("pause with checkpoint: %v", err)
 	}
 	if paused.State != workflow.StatePaused || event.Category != workflow.ErrorStaleRemoteConfig {
 		t.Fatalf("paused job=%#v event=%#v", paused, event)
 	}
-	wantCheckpoint := `{"category":"stale_remote_config","nodeId":"sinks.panel.destination_group"}`
+	wantCheckpoint := `{"kind":"wizard.stale-option","payload":{"category":"stale_remote_config","nodeId":"sinks.panel.destination_group"},"version":"v1"}`
 	if paused.CheckpointJSON != wantCheckpoint {
 		t.Fatalf("paused checkpoint=%s want %s", paused.CheckpointJSON, wantCheckpoint)
 	}
@@ -379,6 +386,80 @@ func TestPauseWithCheckpointPersistsStateEventAndCheckpointAtomically(t *testing
 	}
 	if state != string(workflow.StatePaused) || storedCheckpoint != wantCheckpoint {
 		t.Fatalf("stored state=%q checkpoint=%s", state, storedCheckpoint)
+	}
+}
+
+func TestPauseAttemptWithCheckpointRollsBackEveryMutationOnTransitionFailure(t *testing.T) {
+	service, databaseHandle, _ := openJobsTestService(t)
+	ctx := context.Background()
+	job, err := service.CreateJob(ctx, CreateJobInput{
+		IdempotencyKey:    strings.Repeat("e", 64),
+		Protocol:          "gh-session",
+		JobType:           "github.session.produce",
+		ProfileRevisionID: "profile-revision-fixture",
+		ResolvedConfig:    map[string]any{"protocol": "gh-session"},
+	})
+	if err != nil {
+		t.Fatalf("create atomic manual-pause job: %v", err)
+	}
+	attempt, err := service.StartAttempt(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("start atomic manual-pause attempt: %v", err)
+	}
+	for _, target := range []workflow.State{workflow.StatePreflight, workflow.StateRunning} {
+		job, _, err = service.Transition(ctx, TransitionInput{
+			JobID: job.ID, AttemptID: attempt.ID,
+			Expected: job.State, Target: target,
+			Stage: "fixture." + string(target), Severity: EventSeverityInfo,
+			Message: "fixture transition", Payload: map[string]any{},
+		})
+		if err != nil {
+			t.Fatalf("enter atomic manual-pause state %s: %v", target, err)
+		}
+	}
+	envelope, err := NewWorkerManualCheckpoint(
+		"github.challenge", "registration", "github_challenge",
+	)
+	if err != nil {
+		t.Fatalf("create atomic worker checkpoint: %v", err)
+	}
+	failure := &workflow.TypedError{
+		Category: workflow.ErrorManualRequired, Message: "operator action is required",
+		Field: "registration", ReasonCode: "github_challenge", Checkpoint: "github.challenge",
+	}
+	mustExec(t, databaseHandle, `
+		CREATE TRIGGER reject_fixture_manual_pause
+		BEFORE UPDATE OF state, checkpoint_json ON jobs
+		WHEN NEW.state = 'paused'
+		BEGIN
+			SELECT RAISE(ABORT, 'fixture pause failure');
+		END`)
+
+	if _, _, err := service.PauseAttemptWithCheckpoint(ctx, TransitionInput{
+		JobID: job.ID, AttemptID: attempt.ID,
+		Expected: job.State, Target: workflow.StatePaused,
+		Stage: "acquisition.manual_required", Severity: EventSeverityWarn,
+		Category: workflow.ErrorManualRequired, Message: "acquisition requires operator action",
+		Payload: map[string]any{"field": "registration", "reasonCode": "github_challenge"},
+	}, envelope.Document(), failure); err == nil {
+		t.Fatal("manual pause succeeded despite forced job transition failure")
+	}
+
+	assertJobStateAndEventCount(t, databaseHandle, job.ID, workflow.StateRunning, 2)
+	stored, err := service.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("reload rolled-back manual-pause job: %v", err)
+	}
+	if stored.CheckpointJSON != "" {
+		t.Fatalf("failed manual pause persisted checkpoint=%s", stored.CheckpointJSON)
+	}
+	reloadedAttempt, err := service.LatestAttempt(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("reload rolled-back manual-pause attempt: %v", err)
+	}
+	if reloadedAttempt.State != AttemptStateRunning || reloadedAttempt.ErrorCategory != "" ||
+		reloadedAttempt.ErrorJSON != "" || reloadedAttempt.FinishedAt != "" {
+		t.Fatalf("failed manual pause mutated attempt=%#v", reloadedAttempt)
 	}
 }
 
@@ -420,16 +501,20 @@ func TestApplyCheckpointRepairReplacesOnlyRunConfigAndClearsCheckpointAtomically
 	if err != nil {
 		t.Fatalf("enter repairable preflight: %v", err)
 	}
+	envelope, err := NewCheckpointEnvelope(CheckpointKindWizardStaleOption, map[string]any{
+		"category": "stale_remote_config",
+		"nodeId":   "sinks.panel.destination_group",
+	})
+	if err != nil {
+		t.Fatalf("create repairable checkpoint envelope: %v", err)
+	}
 	job, _, err = service.PauseWithCheckpoint(ctx, TransitionInput{
 		JobID: job.ID, AttemptID: attempt.ID,
 		Expected: job.State, Target: workflow.StatePaused,
 		Stage: "preflight.stale_option", Severity: EventSeverityWarn,
 		Category: workflow.ErrorStaleRemoteConfig,
 		Message:  "remote option requires repair", Payload: map[string]any{},
-	}, map[string]any{
-		"category": "stale_remote_config",
-		"nodeId":   "sinks.panel.destination_group",
-	})
+	}, envelope.Document())
 	if err != nil {
 		t.Fatalf("pause repairable job: %v", err)
 	}
