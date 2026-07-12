@@ -48,6 +48,7 @@ func TestGitHubSessionProductionAndOAuthConsumptionRemainIndependent(t *testing.
 	productionRevision, err := profileService.CreateRevision(context.Background(), "github-production-e2e", "v1", map[string]any{
 		"protocol": "gh-session",
 		"githubSession": map[string]any{
+			"mode":                "fixture",
 			"sessionId":           "github-session-fixture",
 			"sourceIdentityRef":   "identity-github-e2e",
 			"emailSecretRef":      "env://KEYPOOL_E2E_GITHUB_EMAIL",
@@ -62,6 +63,7 @@ func TestGitHubSessionProductionAndOAuthConsumptionRemainIndependent(t *testing.
 	oauthRevision, err := profileService.CreateRevision(context.Background(), "github-oauth-e2e", "v1", map[string]any{
 		"protocol": "gh-session",
 		"githubSession": map[string]any{
+			"mode":             "fixture",
 			"oauthFixtureRef":  "github-node/oauth-consume.json",
 			"selectedGroupIds": []any{"group-default"},
 			"keySecretRefs": map[string]any{

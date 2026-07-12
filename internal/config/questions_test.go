@@ -160,6 +160,19 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"github_stock.burst_cap",
 		"github_stock.snapshot_window",
 		"github_stock.concurrency",
+		"githubSession.mode",
+		"githubSession.sourceIdentityRef",
+		"githubSession.username",
+		"githubSession.emailSecretRef",
+		"githubSession.passwordSecretRef",
+		"githubSession.mailboxResourceId",
+		"githubSession.otp.providerTask",
+		"githubSession.browser.headless",
+		"githubSession.browser.locale",
+		"githubSession.browser.timezoneId",
+		"githubSession.browser.proxyPolicy",
+		"githubSession.browser.proxyResourceId",
+		"githubSession.browser.proxySecretRef",
 	} {
 		if _, ok := byID[id]; !ok {
 			t.Errorf("approved wizard question %q was not generated", id)
@@ -197,6 +210,15 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 	capabilities := byID["solver.capabilities"]
 	if !capabilities.Multiple || len(capabilities.Options) != 7 {
 		t.Fatalf("solver capability metadata=%#v", capabilities)
+	}
+	for _, id := range []string{
+		"githubSession.emailSecretRef",
+		"githubSession.passwordSecretRef",
+		"githubSession.browser.proxySecretRef",
+	} {
+		if question := byID[id]; !question.Secret {
+			t.Fatalf("GitHub secret question metadata %s=%#v", id, question)
+		}
 	}
 }
 

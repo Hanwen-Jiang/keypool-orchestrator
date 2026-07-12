@@ -9,7 +9,7 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["protocol", "sites", "sinks", "naming", "triggers", "github_stock"],
+    "required": ["protocol", "sites", "sinks", "naming", "triggers", "githubSession", "github_stock"],
     "properties": {
       "protocol": {
         "type": "string",
@@ -104,6 +104,115 @@
           }
         }
       },
+      "githubSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mode", "sourceIdentityRef", "username", "emailSecretRef", "passwordSecretRef", "mailboxResourceId", "otp", "browser"],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["live"],
+            "x-keypool-ui": { "label": "GitHub worker mode", "help": "Use the explicitly enabled live GitHub session producer." }
+          },
+          "sourceIdentityRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "x-keypool-ui": { "label": "GitHub identity reference", "help": "Bind the run to one durable non-secret identity reference." }
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 39,
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$",
+            "not": { "pattern": "--" },
+            "x-keypool-ui": { "label": "GitHub username", "help": "Set the username associated with the reserved identity." }
+          },
+          "emailSecretRef": {
+            "type": "string",
+            "minLength": 1,
+            "x-keypool-ui": { "label": "GitHub email reference", "help": "Resolve the email address only for the current attempt." }
+          },
+          "passwordSecretRef": {
+            "type": "string",
+            "minLength": 1,
+            "x-keypool-ui": { "label": "GitHub password reference", "help": "Resolve the GitHub password only for the current attempt." }
+          },
+          "mailboxResourceId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "x-keypool-ui": { "label": "GitHub mailbox resource", "help": "Lease the exact mailbox used by the configured message provider." }
+          },
+          "otp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["providerTask"],
+            "properties": {
+              "providerTask": {
+                "type": "string",
+                "enum": ["mail.otp.poll"],
+                "x-keypool-ui": { "label": "GitHub OTP provider task", "help": "Route delayed OTP retrieval through the compatibility worker contract." }
+              }
+            }
+          },
+          "browser": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["headless", "proxyPolicy"],
+            "properties": {
+              "headless": {
+                "type": "boolean",
+                "x-keypool-ui": { "label": "Headless browser", "help": "Run the fixed Playwright browser lifecycle without a visible window." }
+              },
+              "locale": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+                "x-keypool-ui": { "label": "Browser locale", "help": "Optional bounded browser locale.", "unsetAllowed": true }
+              },
+              "timezoneId": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_+.-]*(?:/[A-Za-z0-9][A-Za-z0-9_+.-]*)*$",
+                "x-keypool-ui": { "label": "Browser timezone", "help": "Optional bounded browser timezone ID.", "unsetAllowed": true }
+              },
+              "proxyPolicy": {
+                "type": "string",
+                "enum": ["direct", "optional", "required"],
+                "x-keypool-ui": { "label": "GitHub proxy policy", "help": "Select proxy use before browser mutation begins." }
+              },
+              "proxyResourceId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+                "x-keypool-ui": { "label": "GitHub proxy resource", "help": "Optional exact controller-owned proxy resource.", "unsetAllowed": true }
+              },
+              "proxySecretRef": {
+                "type": "string",
+                "minLength": 1,
+                "x-keypool-ui": { "label": "GitHub proxy secret reference", "help": "Optional request-scoped proxy URL reference.", "unsetAllowed": true }
+              }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "proxyPolicy": { "const": "direct" } }, "required": ["proxyPolicy"] },
+                "then": { "not": { "anyOf": [{ "required": ["proxyResourceId"] }, { "required": ["proxySecretRef"] }] } }
+              },
+              {
+                "if": { "properties": { "proxyPolicy": { "const": "optional" } }, "required": ["proxyPolicy"] },
+                "then": {
+                  "dependentRequired": {
+                    "proxyResourceId": ["proxySecretRef"],
+                    "proxySecretRef": ["proxyResourceId"]
+                  }
+                }
+              },
+              {
+                "if": { "properties": { "proxyPolicy": { "const": "required" } }, "required": ["proxyPolicy"] },
+                "then": { "required": ["proxyResourceId", "proxySecretRef"] }
+              }
+            ]
+          }
+        }
+      },
       "github_stock": {
         "type": "object",
         "required": ["enabled", "target", "trigger_mode", "random_window", "lookahead_seconds", "burst_cap", "snapshot_window", "concurrency"],
@@ -130,6 +239,10 @@
       }
     }
   },
-  "secretFields": [],
+  "secretFields": [
+    "/githubSession/emailSecretRef",
+    "/githubSession/passwordSecretRef",
+    "/githubSession/browser/proxySecretRef"
+  ],
   "healthCheck": { "taskType": "profile.health", "timeoutMs": 5000 }
 }

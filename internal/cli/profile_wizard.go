@@ -307,6 +307,9 @@ func includeCoreProfileQuestion(id, protocol, triggerMode string) bool {
 	if protocol == "gh-session" && strings.HasPrefix(id, "github_stock.") {
 		return true
 	}
+	if protocol == "gh-session" && strings.HasPrefix(id, "githubSession.") {
+		return true
+	}
 	switch triggerMode {
 	case "immediate":
 		return false
@@ -369,6 +372,9 @@ func selectedCoreContributions(
 		})
 	}
 	if protocol == "gh-session" {
+		if err := appendProperty("githubSession", "githubSession"); err != nil {
+			return nil, err
+		}
 		if err := appendProperty("github_stock", "github_stock"); err != nil {
 			return nil, err
 		}

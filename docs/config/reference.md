@@ -236,27 +236,63 @@ delivery without rerunning acquisition.
 
 ## GitHub-session profiles
 
-Production uses these `githubSession` fields:
+Every GitHub task requires an explicit `githubSession.mode`. There is no default
+and no live-to-fixture fallback. The fixture bootstrap writes `mode: fixture`;
+the guided `gh-session` profile flow writes `mode: live` and asks the production
+fields only for that protocol.
+
+Fixture-backed production uses this closed shape:
 
 | Field | Meaning |
 | --- | --- |
-| `sessionId` | Controller-issued session resource ID |
+| `mode` | Exactly `fixture` |
+| `sessionId` | Deterministic fixture session resource ID |
 | `sourceIdentityRef` | Non-secret identity provenance |
 | `emailSecretRef` | GitHub email reference |
 | `passwordSecretRef` | GitHub password reference |
 | `otpSecretRef` | OTP reference |
 | `lifecycleFixtureRef` | Offline lifecycle fixture |
 
-OAuth consumption uses:
+Live production rejects every fixture-only field and uses:
 
 | Field | Meaning |
 | --- | --- |
+| `mode` | Exactly `live` |
+| `sourceIdentityRef` | Durable reserved identity reference |
+| `username` | Username bound to the reservation |
+| `emailSecretRef` | Attempt-scoped GitHub email reference |
+| `passwordSecretRef` | Attempt-scoped GitHub password reference |
+| `mailboxResourceId` | Exact controller-owned mailbox resource |
+| `otp.providerTask` | Exactly `mail.otp.poll` |
+| `browser.headless` | Required Playwright headless flag |
+| `browser.locale` | Optional bounded locale; an empty wizard answer remains absent |
+| `browser.timezoneId` | Optional bounded timezone; an empty wizard answer remains absent |
+| `browser.proxyPolicy` | Exactly `direct`, `optional`, or `required` |
+| `browser.proxyResourceId` | Exact proxy resource when a proxy pair is configured |
+| `browser.proxySecretRef` | Attempt-scoped proxy URL reference paired with the resource ID |
+
+`direct` rejects both proxy fields. `required` requires both. `optional` accepts
+either both or neither; any direct decision is made during preflight and never
+becomes a fallback after browser mutation begins. Browser configuration is a
+closed allowlist and cannot provide executable paths, command arguments,
+environment variables, profile directories, origins, URLs, scripts, or
+JavaScript.
+
+OAuth consumption remains fixture-only and uses this separate closed shape:
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | Exactly `fixture` |
 | `oauthFixtureRef` | Offline site/OAuth fixture |
 | `selectedGroupIds` | Required installed group IDs |
 | `keySecretRefs` | Worker input name to secret reference map |
 | `connectorVersions` | Connector ID to immutable version map |
 | `sinkId` | Delivery sink ID |
 | `sinkMapping` | Sink-specific delivery mapping |
+
+The explicit `GitHubSessionModeMigration` may upgrade a legacy schema only when
+the old production-fixture or OAuth-fixture shape is complete and unambiguous.
+Mixed, incomplete, or live-like mode-less data is rejected instead of guessed.
 
 ## Connector manifests
 

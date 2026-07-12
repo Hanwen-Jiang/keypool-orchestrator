@@ -16,32 +16,20 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
-type githubSessionConfig struct {
-	SessionID           string            `json:"sessionId"`
-	SourceIdentityRef   string            `json:"sourceIdentityRef"`
-	EmailSecretRef      string            `json:"emailSecretRef"`
-	PasswordSecretRef   string            `json:"passwordSecretRef"`
-	OTPSecretRef        string            `json:"otpSecretRef"`
-	LifecycleFixtureRef string            `json:"lifecycleFixtureRef"`
-	OAuthFixtureRef     string            `json:"oauthFixtureRef"`
-	SelectedGroupIDs    []string          `json:"selectedGroupIds"`
-	KeySecretRefs       map[string]string `json:"keySecretRefs"`
-	ConnectorVersions   map[string]string `json:"connectorVersions"`
-	SinkID              string            `json:"sinkId"`
-	SinkMapping         map[string]any    `json:"sinkMapping"`
-}
-
 func (runner *Runner) runGitHubSessionProduction(
 	ctx context.Context,
 	job jobs.Job,
 	attempt jobs.Attempt,
 ) (daemon.AcquisitionResult, error) {
-	config, err := decodeGitHubSessionConfig(job)
+	config, err := decodeGitHubProductionConfig(job)
 	if err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
-	if err := validateGitHubProductionConfig(config); err != nil {
-		return daemon.AcquisitionResult{}, err
+	if config.Mode == githubModeLive {
+		return daemon.AcquisitionResult{}, &workflow.TypedError{
+			Category: workflow.ErrorUnsupportedCapability,
+			Message:  "live GitHub production resource composition is not available",
+		}
 	}
 	emailReference, err := secrets.ParseReference(config.EmailSecretRef)
 	if err != nil {
@@ -131,11 +119,8 @@ func (runner *Runner) runGitHubOAuthConsumption(
 	job jobs.Job,
 	attempt jobs.Attempt,
 ) (_ daemon.AcquisitionResult, runErr error) {
-	config, err := decodeGitHubSessionConfig(job)
+	config, err := decodeGitHubOAuthConfig(job)
 	if err != nil {
-		return daemon.AcquisitionResult{}, err
-	}
-	if err := validateGitHubOAuthConfig(config); err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
 	fixture, err := runner.loadFixture(config.OAuthFixtureRef)
@@ -283,38 +268,6 @@ func (runner *Runner) runGitHubOAuthConsumption(
 			IdempotencyKey: deliveryKey,
 		}},
 	}, nil
-}
-
-func decodeGitHubSessionConfig(job jobs.Job) (githubSessionConfig, error) {
-	var config githubSessionConfig
-	if err := decodeJobConfig(job, "githubSession", &config); err != nil {
-		return githubSessionConfig{}, err
-	}
-	return config, nil
-}
-
-func validateGitHubProductionConfig(config githubSessionConfig) error {
-	if config.SessionID == "" ||
-		config.SourceIdentityRef == "" ||
-		config.EmailSecretRef == "" ||
-		config.PasswordSecretRef == "" ||
-		config.OTPSecretRef == "" ||
-		config.LifecycleFixtureRef == "" {
-		return fmt.Errorf("GitHub production pipeline configuration is incomplete")
-	}
-	return nil
-}
-
-func validateGitHubOAuthConfig(config githubSessionConfig) error {
-	if config.OAuthFixtureRef == "" ||
-		len(config.SelectedGroupIDs) == 0 ||
-		len(config.KeySecretRefs) == 0 ||
-		len(config.ConnectorVersions) == 0 ||
-		config.SinkID == "" ||
-		config.SinkMapping == nil {
-		return fmt.Errorf("GitHub OAuth pipeline configuration is incomplete")
-	}
-	return nil
 }
 
 func nestedObject(root map[string]any, path ...string) (map[string]any, error) {

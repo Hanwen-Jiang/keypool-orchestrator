@@ -138,6 +138,7 @@ func fixtureProfileDefinitions(
 					"jobType":  "github.session.produce",
 				},
 				"githubSession": map[string]any{
+					"mode":                "fixture",
 					"sessionId":           "github-session-fixture-produced",
 					"sourceIdentityRef":   "identity-fixture-github",
 					"emailSecretRef":      references["github-email"],
@@ -160,6 +161,7 @@ func fixtureProfileDefinitions(
 					"jobType":  "site.oauth.consume",
 				},
 				"githubSession": map[string]any{
+					"mode":             "fixture",
 					"oauthFixtureRef":  "github-node/oauth-consume.json",
 					"selectedGroupIds": []any{"group-default"},
 					"keySecretRefs": map[string]any{

@@ -2,6 +2,7 @@ package profiles
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,73 @@ func TestReplayMigratesCopyWithoutRewritingStoredRevision(t *testing.T) {
 	}
 	if stored.SchemaVersion != "v1" || stored.ConfigJSON != `{"oldName":"fixture"}` {
 		t.Fatalf("stored revision was rewritten: %#v", stored)
+	}
+}
+
+func TestGitHubFixtureModeMigrationOnlyAcceptsUnambiguousLegacyShapes(t *testing.T) {
+	migrator, err := NewMigrator([]Migration{GitHubSessionModeMigration("v1", "v2")})
+	if err != nil {
+		t.Fatalf("create GitHub mode migrator: %v", err)
+	}
+	for name, githubSession := range map[string]map[string]any{
+		"production": {
+			"sessionId": "session-fixture", "sourceIdentityRef": "identity-fixture",
+			"emailSecretRef": "env://FIXTURE_EMAIL", "passwordSecretRef": "env://FIXTURE_PASSWORD",
+			"otpSecretRef": "env://FIXTURE_OTP", "lifecycleFixtureRef": "github-node/lifecycle.json",
+		},
+		"oauth": {
+			"oauthFixtureRef": "github-node/oauth.json", "selectedGroupIds": []any{"group-default"},
+			"keySecretRefs":     map[string]any{"group-default": "env://FIXTURE_KEY"},
+			"connectorVersions": map[string]any{"github-node": "0.2.0"},
+			"sinkId":            "sink-local", "sinkMapping": map[string]any{"groups": []any{"group-default"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded, _ := json.Marshal(map[string]any{
+				"protocol": "gh-session", "githubSession": githubSession,
+			})
+			first, err := migrator.Migrate("v1", "v2", string(encoded))
+			if err != nil {
+				t.Fatalf("migrate legacy %s profile: %v", name, err)
+			}
+			second, err := migrator.Migrate("v1", "v2", string(encoded))
+			if err != nil || first.ConfigJSON != second.ConfigJSON || first.ContentSHA256 != second.ContentSHA256 {
+				t.Fatalf("legacy %s migration is not deterministic", name)
+			}
+			var migrated map[string]any
+			if err := json.Unmarshal([]byte(first.ConfigJSON), &migrated); err != nil {
+				t.Fatalf("decode migrated %s profile: %v", name, err)
+			}
+			session := migrated["githubSession"].(map[string]any)
+			if session["mode"] != "fixture" {
+				t.Fatalf("migrated %s mode=%#v", name, session["mode"])
+			}
+		})
+	}
+
+	for name, githubSession := range map[string]map[string]any{
+		"incomplete fixture": {"sessionId": "session-fixture"},
+		"mixed fixture live": {
+			"sessionId": "session-fixture", "sourceIdentityRef": "identity-fixture",
+			"emailSecretRef": "env://FIXTURE_EMAIL", "passwordSecretRef": "env://FIXTURE_PASSWORD",
+			"otpSecretRef": "env://FIXTURE_OTP", "lifecycleFixtureRef": "github-node/lifecycle.json",
+			"browser": map[string]any{"headless": true, "proxyPolicy": "direct"},
+		},
+		"live like": {
+			"sourceIdentityRef": "identity-live", "username": "live-user",
+			"emailSecretRef": "env://LIVE_EMAIL", "passwordSecretRef": "env://LIVE_PASSWORD",
+			"mailboxResourceId": "mailbox-live", "otp": map[string]any{"providerTask": "mail.otp.poll"},
+			"browser": map[string]any{"headless": true, "proxyPolicy": "direct"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded, _ := json.Marshal(map[string]any{
+				"protocol": "gh-session", "githubSession": githubSession,
+			})
+			if _, err := migrator.Migrate("v1", "v2", string(encoded)); err == nil {
+				t.Fatalf("ambiguous legacy GitHub profile was migrated")
+			}
+		})
 	}
 }
 

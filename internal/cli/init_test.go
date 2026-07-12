@@ -91,7 +91,7 @@ func TestInitCreatesRestrictedStateWithoutEchoingToken(t *testing.T) {
 	}
 }
 
-func TestInitFixtureBootstrapsRunnableProfilesIdempotently(t *testing.T) {
+func TestInitFixtureModeBootstrapsRunnableProfilesIdempotently(t *testing.T) {
 	dataDirectory := filepath.Join(t.TempDir(), "keypool")
 	first := executeCLI(t, dataDirectory, "init", "--non-interactive", "--fixture")
 	executeCLI(t, dataDirectory, "profile", "set-default", "fixture-github")
@@ -139,6 +139,24 @@ func TestInitFixtureBootstrapsRunnableProfilesIdempotently(t *testing.T) {
 		}
 		if count != want {
 			t.Fatalf("fixture %s count=%d want %d", table, count, want)
+		}
+	}
+	for _, profileName := range []string{"fixture-github-production", "fixture-github"} {
+		var configJSON string
+		if err := databaseHandle.QueryRow(`
+			SELECT config_json
+			FROM profile_revisions
+			WHERE profile_name = ?`, profileName,
+		).Scan(&configJSON); err != nil {
+			t.Fatalf("load %s fixture profile: %v", profileName, err)
+		}
+		var config map[string]any
+		if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
+			t.Fatalf("decode %s fixture profile: %v", profileName, err)
+		}
+		githubSession, ok := config["githubSession"].(map[string]any)
+		if !ok || githubSession["mode"] != "fixture" {
+			t.Fatalf("%s GitHub fixture mode=%#v", profileName, githubSession["mode"])
 		}
 	}
 	var resourceState, materialReference string

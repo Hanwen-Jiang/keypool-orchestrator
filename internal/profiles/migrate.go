@@ -189,3 +189,107 @@ func contentSHA256(schemaVersion, canonicalJSON string) string {
 	hash := sha256.Sum256([]byte("keypool.profile/v1\x00" + schemaVersion + "\x00" + canonicalJSON))
 	return hex.EncodeToString(hash[:])
 }
+
+func GitHubSessionModeMigration(fromVersion, toVersion string) Migration {
+	return Migration{
+		FromVersion: fromVersion,
+		ToVersion:   toVersion,
+		Apply: func(config map[string]any) (map[string]any, error) {
+			protocol, _ := config["protocol"].(string)
+			if protocol != "gh-session" {
+				return config, nil
+			}
+			session, ok := config["githubSession"].(map[string]any)
+			if !ok || session == nil {
+				return nil, fmt.Errorf("legacy GitHub session configuration is invalid")
+			}
+			if mode, exists := session["mode"]; exists {
+				if mode != "fixture" && mode != "live" {
+					return nil, fmt.Errorf("GitHub session mode is invalid")
+				}
+				return config, nil
+			}
+			if !legacyGitHubProductionFixture(session) && !legacyGitHubOAuthFixture(session) {
+				return nil, fmt.Errorf("legacy GitHub session configuration is ambiguous")
+			}
+			session["mode"] = "fixture"
+			return config, nil
+		},
+	}
+}
+
+func legacyGitHubProductionFixture(session map[string]any) bool {
+	fields := []string{
+		"sessionId", "sourceIdentityRef", "emailSecretRef", "passwordSecretRef",
+		"otpSecretRef", "lifecycleFixtureRef",
+	}
+	if !hasExactFields(session, fields) {
+		return false
+	}
+	for _, field := range fields {
+		if value, ok := session[field].(string); !ok || value == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func legacyGitHubOAuthFixture(session map[string]any) bool {
+	if !hasExactFields(session, []string{
+		"oauthFixtureRef", "selectedGroupIds", "keySecretRefs", "connectorVersions",
+		"sinkId", "sinkMapping",
+	}) {
+		return false
+	}
+	if value, ok := session["oauthFixtureRef"].(string); !ok || value == "" {
+		return false
+	}
+	if value, ok := session["sinkId"].(string); !ok || value == "" {
+		return false
+	}
+	groups, ok := session["selectedGroupIds"].([]any)
+	if !ok || len(groups) == 0 || !nonEmptyStringItems(groups) {
+		return false
+	}
+	keyReferences, ok := session["keySecretRefs"].(map[string]any)
+	if !ok || len(keyReferences) == 0 || !nonEmptyStringMap(keyReferences) {
+		return false
+	}
+	versions, ok := session["connectorVersions"].(map[string]any)
+	if !ok || len(versions) == 0 || !nonEmptyStringMap(versions) {
+		return false
+	}
+	mapping, ok := session["sinkMapping"].(map[string]any)
+	return ok && mapping != nil
+}
+
+func hasExactFields(value map[string]any, fields []string) bool {
+	if len(value) != len(fields) {
+		return false
+	}
+	for _, field := range fields {
+		if _, exists := value[field]; !exists {
+			return false
+		}
+	}
+	return true
+}
+
+func nonEmptyStringItems(values []any) bool {
+	for _, value := range values {
+		if text, ok := value.(string); !ok || text == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func nonEmptyStringMap(values map[string]any) bool {
+	for key, value := range values {
+		text, ok := value.(string)
+		if key == "" || !ok || text == "" {
+			return false
+		}
+	}
+	return true
+}

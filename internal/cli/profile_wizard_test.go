@@ -149,7 +149,7 @@ func TestProfileWizardInstallsConfirmedManualScheduleIdempotently(t *testing.T) 
 	}
 }
 
-func TestProfileWizardInstallsIndependentGitHubStockSchedule(t *testing.T) {
+func TestGuidedGitHubProfileInstallsIndependentStockSchedule(t *testing.T) {
 	dataDirectory := filepath.Join(t.TempDir(), "keypool")
 	executeCLI(t, dataDirectory, "init")
 	installGuidedProfileFixtures(t, dataDirectory)
@@ -228,6 +228,30 @@ func TestProfileWizardInstallsIndependentGitHubStockSchedule(t *testing.T) {
 		acquisition.policy != "manual" ||
 		acquisition.configJSON != "{}" {
 		t.Fatalf("GitHub acquisition persisted schedule=%#v", acquisition)
+	}
+	profile := replayProfileConfig(t, dataDirectory, result.RevisionID)
+	githubSession, ok := profile["githubSession"].(map[string]any)
+	if !ok ||
+		githubSession["mode"] != "live" ||
+		githubSession["sourceIdentityRef"] != "identity-guided" ||
+		githubSession["username"] != "guided-user" ||
+		githubSession["emailSecretRef"] != "env://GUIDED_GITHUB_EMAIL" ||
+		githubSession["passwordSecretRef"] != "env://GUIDED_GITHUB_PASSWORD" ||
+		githubSession["mailboxResourceId"] != "mailbox-guided" {
+		t.Fatalf("guided GitHub session config=%#v", githubSession)
+	}
+	otp, ok := githubSession["otp"].(map[string]any)
+	if !ok || otp["providerTask"] != "mail.otp.poll" {
+		t.Fatalf("guided GitHub OTP config=%#v", otp)
+	}
+	browser, ok := githubSession["browser"].(map[string]any)
+	if !ok || browser["headless"] != true || browser["proxyPolicy"] != "direct" {
+		t.Fatalf("guided GitHub browser config=%#v", browser)
+	}
+	for _, field := range []string{"locale", "timezoneId", "proxyResourceId", "proxySecretRef"} {
+		if _, exists := browser[field]; exists {
+			t.Fatalf("optional GitHub browser field %q was persisted: %#v", field, browser)
+		}
 	}
 }
 
@@ -861,6 +885,19 @@ func githubStockGuidedProfileAnswers(dataDirectory, confirmation string) string 
 		`["site-guided"]`,
 		`["sink-guided"]`,
 		"immediate",
+		"true",
+		"",
+		"direct",
+		"",
+		"",
+		"",
+		"env://GUIDED_GITHUB_EMAIL",
+		"mailbox-guided",
+		"live",
+		"mail.otp.poll",
+		"env://GUIDED_GITHUB_PASSWORD",
+		"identity-guided",
+		"guided-user",
 		"2",
 		"2",
 		"true",
