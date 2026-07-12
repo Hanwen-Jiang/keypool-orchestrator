@@ -7,12 +7,21 @@ const {
   isAdapterError,
   isCancellationError,
 } = require('./errors');
+const {
+  matchingSessionLease,
+  validLiveVerificationLeases,
+} = require('./leases');
 
 async function verifySession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
   const resourceID = String(request.config && request.config.sessionResourceId || '');
   if (!matchingSessionLease(request.leases, resourceID)) {
     return failed(request, 'invalid_config', 'GitHub session verification requires a matching lease', {
+      field: 'leases',
+    });
+  }
+  if (request.config.mode === 'live' && !validLiveVerificationLeases(request, resourceID)) {
+    return failed(request, 'invalid_config', 'GitHub session verification requires exact leases', {
       field: 'leases',
     });
   }
@@ -76,12 +85,6 @@ function sessionMaterial(request) {
   if (request.config.mode !== 'live') return '';
   const inputName = String(request.config.sessionMaterialSecret || '');
   return request.transientSecrets && request.transientSecrets[inputName];
-}
-
-function matchingSessionLease(leases = [], resourceID) {
-  return Boolean(resourceID && leases.some((lease) => (
-    lease.resourceType === 'github-session' && lease.resourceId === resourceID
-  )));
 }
 
 function fixtureVerification({ fixture }) {

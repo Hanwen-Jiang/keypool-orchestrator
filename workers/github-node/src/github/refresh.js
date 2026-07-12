@@ -1,7 +1,10 @@
 'use strict';
 
 const { writeStorageStateArtifact } = require('./serialize');
-const { matchingSessionLease } = require('./verify');
+const {
+  matchingSessionLease,
+  validLiveRefreshLeases,
+} = require('./leases');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
 const { resolveIdentity } = require('./identity');
 const { retrieveOTP } = require('./otp');
@@ -29,6 +32,11 @@ async function refreshSession(request, dependencies = {}) {
     } catch (_) {
       return failed(request, 'invalid_config', 'GitHub session refresh identity is invalid', {
         field: 'identityRef',
+      });
+    }
+    if (!validLiveRefreshLeases(request, resourceID, identity.identityRef)) {
+      return failed(request, 'invalid_config', 'GitHub session refresh requires exact leases', {
+        field: 'leases',
       });
     }
   }

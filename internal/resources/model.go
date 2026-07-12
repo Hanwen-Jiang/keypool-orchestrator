@@ -38,6 +38,16 @@ type LeaseUsableInput struct {
 	Metadata       map[string]any
 }
 
+type LeaseExactInput struct {
+	ResourceType   string
+	ResourceID     string
+	OwnerJobID     string
+	OwnerAttemptID string
+	TTL            time.Duration
+	Metadata       map[string]any
+	AllowedStates  []string
+}
+
 type LeasedResource struct {
 	Resource Resource
 	Lease    jobs.Lease

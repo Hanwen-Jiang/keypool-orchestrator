@@ -1,6 +1,6 @@
 'use strict';
 
-const { matchingSessionLease } = require('../github/verify');
+const { matchingSessionLease } = require('../github/leases');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
 const { writeKeyCandidate } = require('./keys');
 

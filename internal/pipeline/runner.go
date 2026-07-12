@@ -13,8 +13,10 @@ import (
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/identities"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
@@ -27,6 +29,8 @@ type Options struct {
 	FixtureRoot         string
 	Now                 func() time.Time
 	LeaseTTL            time.Duration
+	OTPProvider         OTPProvider
+	SecretResolver      secrets.Resolver
 }
 
 type Runner struct {
@@ -40,6 +44,9 @@ type Runner struct {
 	leaseTTL            time.Duration
 	jobs                *jobs.Service
 	resources           *resources.Store
+	identities          *identities.Service
+	otpProvider         OTPProvider
+	secretResolver      secrets.Resolver
 }
 
 func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
@@ -78,6 +85,9 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 		leaseTTL:            leaseTTL,
 		jobs:                jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: now}),
 		resources:           resources.NewStore(databaseHandle, resources.StoreOptions{Now: now}),
+		identities:          identities.NewService(databaseHandle, identities.ServiceOptions{Now: now}),
+		otpProvider:         options.OTPProvider,
+		secretResolver:      options.SecretResolver,
 	}, nil
 }
 
@@ -133,6 +143,10 @@ func (runner *Runner) Run(
 		return runner.runMailRegister(ctx, job, attempt)
 	case job.Protocol == "gh-session" && job.JobType == "github.session.produce":
 		return runner.runGitHubSessionProduction(ctx, job, attempt)
+	case job.Protocol == "gh-session" && job.JobType == "github.session.verify":
+		return runner.runGitHubSessionVerification(ctx, job, attempt)
+	case job.Protocol == "gh-session" && job.JobType == "github.session.refresh":
+		return runner.runGitHubSessionRefresh(ctx, job, attempt)
 	case job.Protocol == "gh-session" && job.JobType == "site.oauth.consume":
 		return runner.runGitHubOAuthConsumption(ctx, job, attempt)
 	default:

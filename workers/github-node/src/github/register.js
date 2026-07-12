@@ -5,12 +5,16 @@ const { retrieveOTP } = require('./otp');
 const { writeStorageStateArtifact } = require('./serialize');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
 const { adapterFailure, isAdapterError, isCancellationError } = require('./errors');
+const { validLiveProductionLeases } = require('./leases');
 
 async function produceSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
   let identity;
   try {
     identity = resolveIdentity(request);
+    if (!validLiveProductionLeases(request, identity.identityRef)) {
+      throw new Error('live resource lease is invalid');
+    }
     const requestOTP = (purpose = 'github-signup') => retrieveOTP(
       request,
       dependencies,
@@ -63,6 +67,7 @@ async function produceSession(request, dependencies = {}) {
     if (error instanceof DuplicateEmailError || (error && error.code === 'duplicate_email')) {
       return failed(request, 'invalid_config', 'reserved identity was rejected as already associated', {
         field: 'identityRef',
+        reasonCode: 'duplicate_email',
       });
     }
     if (isCancellationError(error)) return cancelled(request);

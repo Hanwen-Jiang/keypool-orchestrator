@@ -86,6 +86,44 @@ test('live verify rejects malformed material before loading Playwright', async (
   assert.equal(loads, 0);
 });
 
+test('live lifecycle rejects duplicate, expired, missing, and unknown controller leases before browser use', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-lifecycle-leases-'));
+  const mutations = [
+    (request) => { request.leases.push({ ...request.leases[0], leaseId: 'lease-session-duplicate' }); },
+    (request) => { request.leases[0].expiresAt = new Date(Date.now() - 1_000).toISOString(); },
+    (request) => { request.leases.push(resourceLease('mailbox', 'mailbox-unknown')); },
+  ];
+  for (const mutate of mutations) {
+    const request = verifyRequest(runDirectory, 'github-session-lease-gate');
+    mutate(request);
+    let browserCalls = 0;
+    const result = await verifySession(request, {
+      signal: new AbortController().signal,
+      verifyBrowser: async () => { browserCalls += 1; return { outcome: 'active' }; },
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error.category, 'invalid_config');
+    assert.equal(browserCalls, 0);
+  }
+
+  for (const mutate of [
+    (request) => { request.leases = request.leases.filter(({ resourceType }) => resourceType !== 'github-identity'); },
+    (request) => { request.leases.find(({ resourceType }) => resourceType === 'mailbox').resourceId = 'mailbox-other'; },
+    (request) => { request.leases.push(resourceLease('solver', 'solver-unknown')); },
+  ]) {
+    const request = refreshRequest(runDirectory, 'github-session-refresh-lease-gate');
+    mutate(request);
+    let browserCalls = 0;
+    const result = await refreshSession(request, {
+      signal: new AbortController().signal,
+      refreshBrowser: async () => { browserCalls += 1; return { outcome: 'login_required' }; },
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error.category, 'invalid_config');
+    assert.equal(browserCalls, 0);
+  }
+});
+
 test('live verify rejects foreign storage-state origins before loading Playwright', async () => {
   const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-verify-origin-'));
   const request = verifyRequest(runDirectory, 'github-session-foreign-origin');
@@ -226,6 +264,7 @@ function refreshRequest(runDirectory, resourceId) {
   return jobRequest('github.session.refresh', runDirectory, {
     mode: 'live',
     sessionResourceId: resourceId,
+    mailboxResourceId: 'mailbox-refresh-fixture',
     sessionMaterialSecret: MATERIAL_INPUT,
     username: 'refresh-fixture-user',
     identity: {
@@ -239,7 +278,20 @@ function refreshRequest(runDirectory, resourceId) {
     [MATERIAL_INPUT]: JSON.stringify(storageState(ORIGINAL_COOKIE)),
     [EMAIL_INPUT]: ['refresh', 'identity@example.invalid'].join('.'),
     [PASSWORD_INPUT]: ['REFRESH', 'PASSWORD', 'MARKER'].join('_'),
-  }, [sessionLease(resourceId)]);
+  }, [
+    sessionLease(resourceId),
+    resourceLease('github-identity', 'identity-refresh-fixture'),
+    resourceLease('mailbox', 'mailbox-refresh-fixture'),
+  ]);
+}
+
+function resourceLease(resourceType, resourceId) {
+  return {
+    leaseId: `lease-${resourceType}-${resourceId}`,
+    resourceType,
+    resourceId,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
 }
 
 function storageState(cookieValue) {

@@ -26,10 +26,7 @@ func (runner *Runner) runGitHubSessionProduction(
 		return daemon.AcquisitionResult{}, err
 	}
 	if config.Mode == githubModeLive {
-		return daemon.AcquisitionResult{}, &workflow.TypedError{
-			Category: workflow.ErrorUnsupportedCapability,
-			Message:  "live GitHub production resource composition is not available",
-		}
+		return runner.runGitHubSessionProductionLive(ctx, job, attempt, config)
 	}
 	emailReference, err := secrets.ParseReference(config.EmailSecretRef)
 	if err != nil {

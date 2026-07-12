@@ -164,6 +164,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			GitHubWorker:        workerProcesses[0].spec,
 			CompatibilityWorker: workerProcesses[1].spec,
 			RunRoot:             absoluteRunRoot, FixtureRoot: realFixtureRoot,
+			SecretResolver: resolver,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "poold: configure acquisition pipeline: %v\n", err)

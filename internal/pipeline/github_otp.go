@@ -25,8 +25,12 @@ func GitHubBrokerTokenInput() string {
 }
 
 type OTPPrepareInput struct {
-	IdentityRef string
-	Deadline    time.Time
+	Mode                   string
+	ProviderTask           string
+	IdentityRef            string
+	MailboxLease           contracts.ResourceLease
+	AddressSecretReference secrets.Reference
+	Deadline               time.Time
 }
 
 type OTPPrepareResult struct {
@@ -64,15 +68,18 @@ func (providerError *OTPProviderError) Error() string {
 type OTPUpdateApplier func(context.Context, []contracts.ResourceUpdate) error
 
 type GitHubOTPBrokerInput struct {
-	Mode         string
-	RunDirectory string
-	IdentityRef  string
-	Deadline     time.Time
-	Provider     OTPProvider
-	Resolver     secrets.Resolver
-	Redactor     secrets.Redactor
-	Random       io.Reader
-	ApplyUpdates OTPUpdateApplier
+	Mode                   string
+	ProviderTask           string
+	RunDirectory           string
+	IdentityRef            string
+	MailboxLease           contracts.ResourceLease
+	AddressSecretReference secrets.Reference
+	Deadline               time.Time
+	Provider               OTPProvider
+	Resolver               secrets.Resolver
+	Redactor               secrets.Redactor
+	Random                 io.Reader
+	ApplyUpdates           OTPUpdateApplier
 }
 
 type OTPDispatch func(context.Context, map[string][]byte) error
@@ -90,13 +97,18 @@ func runWithGitHubOTPBroker(
 		(input.Mode != "fixture" && input.Mode != "live") || !input.Deadline.After(time.Now()) {
 		return ErrOTPProviderFailed
 	}
+	if input.Mode == "live" && !validLiveOTPPreparation(input) {
+		return ErrOTPProviderFailed
+	}
 	redactor := input.Redactor
 	if redactor == nil {
 		redactor = secrets.NewRedactor()
 	}
 	prepared, err := input.Provider.Prepare(ctx, OTPPrepareInput{
-		IdentityRef: input.IdentityRef,
-		Deadline:    input.Deadline,
+		Mode: input.Mode, ProviderTask: input.ProviderTask,
+		IdentityRef: input.IdentityRef, MailboxLease: input.MailboxLease,
+		AddressSecretReference: input.AddressSecretReference,
+		Deadline:               input.Deadline,
 	})
 	if err != nil {
 		if contextError(ctx, err) != nil {
@@ -163,6 +175,18 @@ func runWithGitHubOTPBroker(
 		return fmt.Errorf("close GitHub OTP broker: %w", closeErr)
 	}
 	return nil
+}
+
+func validLiveOTPPreparation(input GitHubOTPBrokerInput) bool {
+	if input.ProviderTask != "mail.otp.poll" ||
+		input.MailboxLease.ResourceType != "mailbox" ||
+		!otpIdentityPattern.MatchString(input.MailboxLease.ResourceID) ||
+		!otpIdentityPattern.MatchString(input.MailboxLease.LeaseID) ||
+		!input.MailboxLease.ExpiresAt.After(time.Now()) {
+		return false
+	}
+	_, err := secrets.ParseReference(input.AddressSecretReference.String())
+	return err == nil
 }
 
 func applyOTPUpdates(

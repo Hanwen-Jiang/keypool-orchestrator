@@ -85,6 +85,7 @@ test('github.session.produce reports duplicate email without persisting identity
   assert.equal(result.status, 'failed');
   assert.equal(result.error.category, 'invalid_config');
   assert.equal(result.error.details.field, 'identityRef');
+  assert.equal(result.error.details.reasonCode, 'duplicate_email');
   assert.equal(result.resourceUpdates.length, 0);
   assert.equal(JSON.stringify(result).includes('fixture.duplicate@example.invalid'), false);
   assert.equal(fs.existsSync(path.join(runDirectory, 'artifacts')), false);

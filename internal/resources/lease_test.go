@@ -165,6 +165,122 @@ func TestLeaseUsableConcurrentCallersAssignResourceOnce(t *testing.T) {
 	}
 }
 
+func TestGitHubLiveLeaseExactRequiresTheNamedActiveResourceAndIsIdempotent(t *testing.T) {
+	fixture := newResourceStoreFixture(t)
+	if _, err := fixture.store.Apply(context.Background(), ApplyInput{
+		JobID:             fixture.job.ID,
+		AttemptID:         fixture.attempt.ID,
+		ProfileRevisionID: "profile-resource-fixture",
+		RunDirectory:      fixture.runDirectory,
+		Updates: []contracts.ResourceUpdate{
+			{ResourceType: "proxy", ResourceID: "proxy-live-exact", Action: "create", State: "active", Data: map[string]any{}},
+			{ResourceType: "proxy", ResourceID: "proxy-live-inactive", Action: "create", State: "cooldown", Data: map[string]any{}},
+		},
+	}); err != nil {
+		t.Fatalf("create exact lease resources: %v", err)
+	}
+	firstOwner := createLeaseOwner(t, fixture, "f")
+	secondOwner := createLeaseOwner(t, fixture, "9")
+	input := LeaseExactInput{
+		ResourceType: "proxy", ResourceID: "proxy-live-exact",
+		OwnerJobID: firstOwner.job.ID, OwnerAttemptID: firstOwner.attempt.ID,
+		TTL: 5 * time.Minute, Metadata: map[string]any{"purpose": "github-production"},
+	}
+
+	first, err := fixture.store.LeaseExact(context.Background(), input)
+	if err != nil {
+		t.Fatalf("lease exact proxy: %v", err)
+	}
+	repeated, err := fixture.store.LeaseExact(context.Background(), input)
+	if err != nil {
+		t.Fatalf("repeat exact proxy lease: %v", err)
+	}
+	if first.Resource.ID != input.ResourceID || first.Lease.ID != repeated.Lease.ID {
+		t.Fatalf("exact leases first=%#v repeated=%#v", first, repeated)
+	}
+
+	contender := input
+	contender.OwnerJobID = secondOwner.job.ID
+	contender.OwnerAttemptID = secondOwner.attempt.ID
+	if _, err := fixture.store.LeaseExact(context.Background(), contender); !errors.Is(err, ErrNoUsableResource) {
+		t.Fatalf("contended exact resource error=%v want ErrNoUsableResource", err)
+	}
+	for _, unavailable := range []LeaseExactInput{
+		{
+			ResourceType: "proxy", ResourceID: "proxy-live-inactive",
+			OwnerJobID: secondOwner.job.ID, OwnerAttemptID: secondOwner.attempt.ID, TTL: time.Minute,
+		},
+		{
+			ResourceType: "mailbox", ResourceID: "proxy-live-exact",
+			OwnerJobID: secondOwner.job.ID, OwnerAttemptID: secondOwner.attempt.ID, TTL: time.Minute,
+		},
+		{
+			ResourceType: "proxy", ResourceID: "proxy-live-missing",
+			OwnerJobID: secondOwner.job.ID, OwnerAttemptID: secondOwner.attempt.ID, TTL: time.Minute,
+		},
+	} {
+		if _, err := fixture.store.LeaseExact(context.Background(), unavailable); !errors.Is(err, ErrNoUsableResource) {
+			t.Fatalf("unavailable exact resource %#v error=%v", unavailable, err)
+		}
+	}
+}
+
+func TestGitHubLiveLeaseExactConcurrentAttemptsAssignNamedResourceOnce(t *testing.T) {
+	fixture := newResourceStoreFixture(t)
+	if _, err := fixture.store.Apply(context.Background(), ApplyInput{
+		JobID: fixture.job.ID, AttemptID: fixture.attempt.ID,
+		ProfileRevisionID: "profile-resource-fixture", RunDirectory: fixture.runDirectory,
+		Updates: []contracts.ResourceUpdate{{
+			ResourceType: "mailbox", ResourceID: "mailbox-live-concurrent",
+			Action: "create", State: "active", Data: map[string]any{},
+		}},
+	}); err != nil {
+		t.Fatalf("create exact concurrent resource: %v", err)
+	}
+	owners := make([]struct {
+		job     jobs.Job
+		attempt jobs.Attempt
+	}, 0, 8)
+	for _, character := range []string{"0", "1", "2", "3", "4", "5", "6", "7"} {
+		owners = append(owners, createLeaseOwner(t, fixture, character))
+	}
+	type result struct {
+		leased LeasedResource
+		err    error
+	}
+	start := make(chan struct{})
+	results := make(chan result, len(owners))
+	for _, owner := range owners {
+		owner := owner
+		go func() {
+			<-start
+			leased, err := fixture.store.LeaseExact(context.Background(), LeaseExactInput{
+				ResourceType: "mailbox", ResourceID: "mailbox-live-concurrent",
+				OwnerJobID: owner.job.ID, OwnerAttemptID: owner.attempt.ID, TTL: time.Minute,
+			})
+			results <- result{leased: leased, err: err}
+		}()
+	}
+	close(start)
+	successes := 0
+	for range owners {
+		item := <-results
+		switch {
+		case item.err == nil:
+			successes++
+			if item.leased.Resource.ID != "mailbox-live-concurrent" {
+				t.Fatalf("concurrent exact lease=%#v", item.leased)
+			}
+		case errors.Is(item.err, ErrNoUsableResource):
+		default:
+			t.Fatalf("concurrent exact lease error=%v", item.err)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent exact lease successes=%d want 1", successes)
+	}
+}
+
 func createLeaseOwner(
 	t *testing.T,
 	fixture *resourceStoreFixture,

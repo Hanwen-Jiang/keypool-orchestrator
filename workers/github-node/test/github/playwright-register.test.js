@@ -105,6 +105,27 @@ test('live produce preserves the challenge category and checkpoint without an ar
   assert.equal(fs.existsSync(path.join(runDirectory, 'artifacts')), false);
 });
 
+test('live produce rejects missing or mismatched controller resource leases before browser use', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-resource-gate-'));
+  for (const mutate of [
+    (request) => { request.leases = request.leases.filter(({ resourceType }) => resourceType !== 'mailbox'); },
+    (request) => { request.leases[0].resourceId = 'identity-other'; },
+    (request) => { request.leases[1].expiresAt = new Date(Date.now() - 1_000).toISOString(); },
+    (request) => { request.config.sessionResourceId = 'invalid session id'; },
+  ]) {
+    const request = liveProduceRequest(runDirectory);
+    mutate(request);
+    let browserCalls = 0;
+    const result = await produceSession(request, {
+      signal: new AbortController().signal,
+      registerBrowser: async () => { browserCalls += 1; },
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error.category, 'invalid_config');
+    assert.equal(browserCalls, 0);
+  }
+});
+
 test('device OTP is requested only after settings redirect exposes its input', async () => {
   const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-device-otp-'));
   const fake = fakePlaywright({ loginRequired: true, deviceOTP: true });
@@ -242,9 +263,11 @@ function registrationInput(runDirectory, requestOTP) {
 }
 
 function liveProduceRequest(runDirectory) {
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
   return jobRequest('github.session.produce', runDirectory, {
     mode: 'live',
     sessionResourceId: 'github-session-live-fixture',
+    mailboxResourceId: 'mailbox-live-fixture',
     username: 'live-fixture-user',
     identity: {
       identityRef: 'identity-live-fixture',
@@ -256,7 +279,20 @@ function liveProduceRequest(runDirectory) {
   }, {
     [EMAIL_INPUT]: ['live', 'identity@example.invalid'].join('.'),
     [PASSWORD_INPUT]: ['LIVE', 'PASSWORD', 'MARKER'].join('_'),
-  });
+  }, [
+    {
+      leaseId: 'lease-identity-live-fixture',
+      resourceType: 'github-identity',
+      resourceId: 'identity-live-fixture',
+      expiresAt,
+    },
+    {
+      leaseId: 'lease-mailbox-live-fixture',
+      resourceType: 'mailbox',
+      resourceId: 'mailbox-live-fixture',
+      expiresAt,
+    },
+  ]);
 }
 
 function browserSettings() {
