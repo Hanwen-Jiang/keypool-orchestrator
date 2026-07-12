@@ -59,6 +59,8 @@
 - Release scanning covers tracked working-tree content, untracked content, forbidden runtime paths, and every reachable Git blob without printing matched values.
 - Completion claims require a user-reachable production call chain. Internal package tests do not by themselves prove that `poolctl`, `poold`, or `poolmcp` composes the tested capability.
 - No license is selected without user confirmation.
+- The architecture reference `lxf746/any-auto-register` is pinned at `388204810e80553616fa7b7d6a7518dc0626b05f` and used only for clean, target-native design evidence. Its local solver lifecycle, proxy provider kinds, 2API mappings, catalog/runtime split, and callback composition are adapted behind existing controller/worker/sink boundaries; its AGPL code, silent proxy fallback, plaintext secrets, solver-owned proxy inventory, and synchronous best-effort upload are not copied.
+- This repository disables `superpowers@openai-curated` through project Codex configuration and root agent instructions. Historical `docs/superpowers/**` specifications and plans remain valid records and are not removed or renamed for that reason.
 
 ## Completed Evidence Checks
 
@@ -137,6 +139,7 @@
 - [x] Fresh production Managed-AI verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages including `internal/managedai` pass, all three Worker Protocol contracts pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans both report `findings=0`.
 - [x] Operational import/diagnostics gate: `poolctl legacy import` checks explicit confirmation before I/O, validates one exact profile revision, selected installed sink/site version, preserves source bytes, materializes only owner-only secret files, and commits credentials, pending deliveries, and source hashes in one transaction. `poolctl diagnostics build` binds one run/attempt, applies hard config/event/artifact limits, selects no event message/payload, attempt error, artifact metadata/content, or credential columns, and writes only a `0600` sanitized bundle plus safe stdout summary.
 - [x] Fresh operational import/diagnostics verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass on the final candidate. Node reports 13/13, Python 46/46, every Go race package and all three Worker Protocol contracts pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans report `findings=0`. An earlier non-race all-package run observed one existing jobs concurrency `SQLITE_BUSY`; its focused test passed 100 consecutive runs and subsequent full runs passed.
+- [x] The read-only `any-auto-register` reference audit maps its local solver, proxy pool, Any2API/Sub2API behavior, provider/plugin boundaries, task runtime, and AGPL provenance into explicit keep/adapt/reject decisions without running or copying the reference implementation.
 
 ## Completion Audit Gaps
 
@@ -148,6 +151,7 @@
 - [x] Managed-AI has a production `poolctl proposal managed` entrypoint that composes exact-revision LLM configuration with the shared MCP verification/registry lifecycle; Prompt-Pack mode remains reachable through `poolmcp`.
 - [x] Confirmed legacy import and bounded database-backed diagnostic bundle builders are available through `poolctl`, with redacted reports/summaries and no synchronous sink mutation.
 - [ ] Non-fixture worker modes need concrete Playwright and compatibility transport composition behind explicit live-resource gates; both manifests currently advertise fixture mode only.
+- [ ] Reference-informed live proxy provider/runtime composition, supervised local solver composition, and an idempotent Any2API sink family remain focused post-Node milestones; existing catalogs and fixture adapters do not yet provide those production paths.
 - [ ] Docker Compose build/up/smoke and the publication decisions remain external gates.
 
 ## Phase Gates
@@ -228,4 +232,4 @@
 
 ## Exact Next Task
 
-Implement explicitly enabled non-fixture worker modes behind the existing Worker Protocol and live-resource gates. Start with the Node Playwright adapter for GitHub identity reservation, registration/OTP, session serialization/verification, refresh, and quarantine without sink ownership; preserve fixture mode and add characterization-backed tests before composing compatibility API/IMAP/POP/site transports. Docker runtime smoke, license, and publication decisions remain explicit outstanding work.
+Implement the reference-audited, explicitly enabled Node Playwright mode behind the existing Worker Protocol and live-resource gates. Start with capability-mode negotiation, GitHub identity reservation, delayed OTP, exact leased-proxy input, session serialization/verification, refresh, and quarantine without solver, proxy-pool, or sink ownership. Preserve fixture mode and add characterization-backed tests before composing compatibility API/IMAP/POP and `challenge.solve`, the Go proxy runtime, Any2API sink family, and the independent site OAuth live adapter. Docker runtime smoke, license, and publication decisions remain explicit outstanding work.
