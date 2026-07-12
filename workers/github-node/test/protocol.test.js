@@ -97,7 +97,7 @@ function jobRequest({ jobId, attemptId, delayMs = 0, secret = '' }) {
     taskType: 'hello.echo',
     deadline: new Date(Date.now() + 60_000).toISOString(),
     runDirectory: `/run/keypool/jobs/${jobId}`,
-    config: { message: `visible ${secret}`, delayMs },
+    config: { mode: 'fixture', message: `visible ${secret}`, delayMs },
     transientSecrets: secret ? { fixture: secret } : {},
     leases: [],
   };

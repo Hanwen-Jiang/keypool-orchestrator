@@ -40,6 +40,7 @@ test('stdio worker advertises and executes fixture-backed GitHub session product
       deadline: new Date(Date.now() + 60_000).toISOString(),
       runDirectory,
       config: {
+        mode: 'fixture',
         sessionId: 'github-session-worker',
         identity: {
           identityRef: 'identity-worker',

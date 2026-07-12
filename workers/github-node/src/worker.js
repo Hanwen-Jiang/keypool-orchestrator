@@ -2,7 +2,9 @@
 'use strict';
 
 const { LineCodec } = require('./jsonrpc');
-const { PROTOCOL, manifest } = require('./manifest');
+const { PROTOCOL, healthDetails, manifest } = require('./manifest');
+const { attemptDependencies, validateRequestMode } = require('./runtime/dependencies');
+const { evaluateLiveReadiness } = require('./runtime/readiness');
 const { produceSession } = require('./github/register');
 const { refreshSession } = require('./github/refresh');
 const { verifySession } = require('./github/verify');
@@ -26,6 +28,9 @@ class WorkerServer {
     this.active = new Map();
     this.tasks = new Set();
     this.handlers = options.handlers || DEFAULT_HANDLERS;
+    this.readiness = readinessSnapshot(options.readiness || evaluateLiveReadiness());
+    this.workerManifest = deepFreeze(manifest(this.readiness));
+    this.liveFactories = options.liveFactories;
   }
 
   async run() {
@@ -47,14 +52,13 @@ class WorkerServer {
         return this.withInitialization(message, () => this.reply(message.id, {
           status: 'healthy',
           checkedAt: new Date().toISOString(),
-          details: { mode: 'fixture' },
+          details: healthDetails(this.readiness),
         }));
       case 'capabilities':
         return this.withInitialization(message, () => {
-          const current = manifest();
           return this.reply(message.id, {
-            capabilities: current.capabilities,
-            taskSchemas: current.taskSchemas,
+            capabilities: this.workerManifest.capabilities,
+            taskSchemas: this.workerManifest.taskSchemas,
           });
         });
       case 'execute':
@@ -77,7 +81,7 @@ class WorkerServer {
       return this.error(message.id, -32001, 'incompatible protocol');
     }
     this.initialized = true;
-    return this.reply(message.id, { protocolVersion: PROTOCOL, manifest: manifest() });
+    return this.reply(message.id, { protocolVersion: PROTOCOL, manifest: this.workerManifest });
   }
 
   async accept(message) {
@@ -86,6 +90,8 @@ class WorkerServer {
     if (request.taskType !== 'hello.echo' && !this.handlers.has(request.taskType)) {
       return this.error(message.id, -32004, 'unsupported task type');
     }
+    const modeError = validateRequestMode(request, this.workerManifest);
+    if (modeError) return this.error(message.id, modeError.code, modeError.message);
     if (this.active.has(request.attemptId)) return this.error(message.id, -32003, 'duplicate active attempt');
 
     const controller = new AbortController();
@@ -123,14 +129,18 @@ class WorkerServer {
       stage: `${request.taskType}.running`,
       timestamp: new Date().toISOString(),
       severity: 'info',
-      message: 'fixture task started',
+      message: `${request.config.mode} task started`,
       artifacts: [],
     });
 
     let result;
     try {
       const handler = this.handlers.get(request.taskType);
-      result = await handler(request, { signal: attempt.controller.signal });
+      const dependencies = attemptDependencies(request, attempt.controller.signal, {
+        liveFactories: this.liveFactories,
+        readiness: this.readiness,
+      });
+      result = await handler(request, dependencies);
       if (attempt.controller.signal.aborted) result = cancelled(request);
       if (!validTaskResult(result, request)) {
         result = failed(request, 'fatal', 'worker task returned an invalid result');
@@ -164,7 +174,7 @@ class WorkerServer {
       stage: 'hello.running',
       timestamp: new Date().toISOString(),
       severity: 'info',
-      message: 'fixture task started',
+      message: `${request.config.mode} task started`,
       artifacts: [],
     });
 
@@ -219,10 +229,28 @@ function validJobRequest(request) {
       && request.runDirectory
       && request.config
       && typeof request.config === 'object'
+      && ['fixture', 'live'].includes(request.config.mode)
       && request.transientSecrets
       && typeof request.transientSecrets === 'object'
       && Array.isArray(request.leases)
   );
+}
+
+function readinessSnapshot(value) {
+  return Object.freeze({
+    liveReady: value.liveReady === true,
+    reason: typeof value.reason === 'string' ? value.reason : 'unavailable',
+    enabledModes: Object.freeze(value.liveReady === true ? ['fixture', 'live'] : ['fixture']),
+    chromiumExecutable: value.liveReady === true && typeof value.chromiumExecutable === 'string'
+      ? value.chromiumExecutable
+      : '',
+  });
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) deepFreeze(child);
+  return Object.freeze(value);
 }
 
 function positiveNumber(value) {

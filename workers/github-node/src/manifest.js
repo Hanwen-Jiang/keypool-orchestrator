@@ -2,18 +2,31 @@
 
 const PROTOCOL = 'keypool.worker/v1';
 
-function manifest() {
+const LIVE_GITHUB_TASKS = new Set([
+  'github.session.produce',
+  'github.session.verify',
+  'github.session.refresh',
+]);
+
+function manifest(readiness = fixtureReadiness()) {
+  const capability = (name) => ({
+    name,
+    version: 'v1',
+    modes: readiness.liveReady && LIVE_GITHUB_TASKS.has(name)
+      ? ['fixture', 'live']
+      : ['fixture'],
+  });
   return {
     schemaVersion: 'v1',
     workerId: 'github-node',
     workerVersion: '0.2.0',
     protocolVersions: [PROTOCOL],
     capabilities: [
-      { name: 'hello.echo', version: 'v1', modes: ['fixture'] },
-      { name: 'github.session.produce', version: 'v1', modes: ['fixture'] },
-      { name: 'github.session.verify', version: 'v1', modes: ['fixture'] },
-      { name: 'github.session.refresh', version: 'v1', modes: ['fixture'] },
-      { name: 'site.oauth.consume', version: 'v1', modes: ['fixture'] },
+      capability('hello.echo'),
+      capability('github.session.produce'),
+      capability('github.session.verify'),
+      capability('github.session.refresh'),
+      capability('site.oauth.consume'),
     ],
     taskSchemas: {
       'hello.echo': {
@@ -27,9 +40,27 @@ function manifest() {
     },
     artifactTypes: ['github-session-storage', 'upstream-key-secret'],
     health: {
-      summary: 'fixture-backed GitHub worker ready',
+      summary: readiness.liveReady
+        ? 'GitHub worker fixture and live modes ready'
+        : 'GitHub worker fixture mode ready',
       dependencies: ['node>=20'],
     },
+  };
+}
+
+function healthDetails(readiness) {
+  return {
+    enabledModes: [...readiness.enabledModes],
+    browserReadiness: readiness.reason,
+  };
+}
+
+function fixtureReadiness() {
+  return {
+    liveReady: false,
+    reason: 'disabled',
+    enabledModes: ['fixture'],
+    chromiumExecutable: '',
   };
 }
 
@@ -40,4 +71,4 @@ function taskSchema(name) {
   };
 }
 
-module.exports = { PROTOCOL, manifest };
+module.exports = { PROTOCOL, healthDetails, manifest };

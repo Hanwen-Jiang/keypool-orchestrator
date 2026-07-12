@@ -18,7 +18,7 @@ function jobRequest(taskType, runDirectory, config, transientSecrets = {}, lease
     taskType,
     deadline: new Date(Date.now() + 60_000).toISOString(),
     runDirectory,
-    config,
+    config: { mode: 'fixture', ...config },
     transientSecrets,
     leases,
   };
