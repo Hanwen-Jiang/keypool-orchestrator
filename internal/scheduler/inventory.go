@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -40,6 +41,13 @@ func (inventory *PersistentInventory) UsableInventory(
 	if schedule.Protocol == "gh-session" && schedule.JobType == "github.session.produce" {
 		return inventory.resources.CountUsable(ctx, "github-session")
 	}
+	var config PoolDemandConfig
+	if err := json.Unmarshal([]byte(schedule.ConfigJSON), &config); err != nil {
+		return 0, fmt.Errorf("decode pool-demand inventory config: %w", err)
+	}
+	if blank(config.InventoryTargetID) {
+		return 0, fmt.Errorf("pool-demand inventory target is required")
+	}
 	var count int
 	if err := inventory.database.QueryRowContext(ctx, `
 		SELECT COUNT(DISTINCT delivery.credential_id)
@@ -47,10 +55,17 @@ func (inventory *PersistentInventory) UsableInventory(
 		JOIN credentials AS credential ON credential.id = delivery.credential_id
 		WHERE delivery.sink_id = ?
 		  AND delivery.state = 'delivered'
+		  AND credential.site_id = ?
 		  AND credential.quarantined_at IS NULL`,
+		config.InventoryTargetID,
 		schedule.TargetID,
 	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count usable sink inventory for %q: %w", schedule.TargetID, err)
+		return 0, fmt.Errorf(
+			"count usable inventory for sink %q and site %q: %w",
+			config.InventoryTargetID,
+			schedule.TargetID,
+			err,
+		)
 	}
 	return count, nil
 }

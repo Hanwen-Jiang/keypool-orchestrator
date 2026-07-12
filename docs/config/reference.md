@@ -96,6 +96,15 @@ interactive terminal disables echo while reading a secret question. Answering
 anything other than `y` or `yes` leaves profile history unchanged. Machine
 automation may use `--config-json` as the explicit advanced bypass.
 
+After confirmation, the guided path installs one deterministic schedule per
+selected site for the immutable revision. `immediate`, `random-window`, `api`,
+and `pool-demand` map to `manual`, `random-window`, `dynamic`, and
+`pool-demand` policies respectively. Repeating the same confirmed profile
+reuses both the content-addressed revision and its schedules. All schedule
+definitions are validated before the revision is created and installed as one
+transactional batch; a transient batch failure can be retried with the same
+answers without duplicating rows.
+
 ## Stale-option run repair
 
 Before dispatching a worker, `poold` rebuilds the selected sink/site manifest
@@ -188,13 +197,23 @@ offline example.
 Manual CLI and authenticated REST triggers share the same idempotent boundary.
 Persistent schedules support:
 
+- `manual`: persisted policy metadata for explicit CLI runs.
+- `dynamic`: persisted `enabled` state for authenticated API triggering. The
+  REST trigger must match the revision, site target, protocol, and job type of
+  an enabled dynamic schedule; missing, disabled, or mismatched policies are
+  rejected before job creation.
 - `random-window`: `minimumDelay`, `maximumDelay`, `concurrency`, and optional
   `quietHours` with `start`, `end`, and `timeZone`.
-- `pool-demand`: `minimumUsable`, `target`, `lookahead`, `burstCap`,
-  `snapshotWindow`, `concurrency`, and `stockPolicy` (`automatic`, `manual`, or
-  `disabled`).
+- `pool-demand`: site execution `target_id` plus a distinct sink
+  `inventoryTargetId`, `minimumUsable`, `target`, `lookahead`, `burstCap`,
+  `snapshotWindow`, `concurrency`, and `stockPolicy` (`automatic`, `manual`,
+  or `disabled`). Inventory counts are isolated by both sink and site.
 
-GitHub production schedules use a separate stock target and job type.
+GitHub production uses a separate `github-session-stock` target and
+`github.session.produce` job type. Its `manual`, `random-window`, and
+`pool-demand` modes are independent from `site.oauth.consume`. Random-window
+production checks usable session resources at each due window and advances
+without producing when the configured stock target is already satisfied.
 
 ## REST API
 

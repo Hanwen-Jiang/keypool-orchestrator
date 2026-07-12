@@ -16,6 +16,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -116,6 +117,33 @@ func TestServerHealthAuthIdempotencyAndSanitizedStatus(t *testing.T) {
 	}
 	if status.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("run status enabled CORS by default")
+	}
+}
+
+func TestServerRejectsDynamicTriggerWithoutEnabledMatchingSchedule(t *testing.T) {
+	for name, enabled := range map[string]*bool{
+		"missing schedule": nil,
+		"disabled schedule": func() *bool {
+			value := false
+			return &value
+		}(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, databaseHandle, authValue, revisionID := openAPITestServerWithDynamic(
+				t, enabled,
+			)
+			response := performAPIRequest(t, server, http.MethodPost, "/v1/runs", map[string]any{
+				"profileRevisionId": revisionID,
+				"protocol":          "mail-register",
+				"jobType":           "acquire",
+				"targetId":          "site-fixture",
+			}, "Bearer "+authValue, "disabled-dynamic-fixture")
+			if response.Code != http.StatusBadRequest ||
+				!strings.Contains(response.Body.String(), "run_not_created") {
+				t.Fatalf("dynamic trigger status=%d body=%s", response.Code, response.Body.String())
+			}
+			assertAPITableCount(t, databaseHandle, "jobs", 0)
+		})
 	}
 }
 
@@ -252,6 +280,15 @@ func TestServerRefusesToBypassPersistedStaleOptionCheckpoint(t *testing.T) {
 
 func openAPITestServer(t *testing.T) (*Server, *sql.DB, string, string) {
 	t.Helper()
+	enabled := true
+	return openAPITestServerWithDynamic(t, &enabled)
+}
+
+func openAPITestServerWithDynamic(
+	t *testing.T,
+	dynamicEnabled *bool,
+) (*Server, *sql.DB, string, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "api.db")
 	databaseHandle, err := database.Open(context.Background(), path, database.Options{})
 	if err != nil {
@@ -267,6 +304,21 @@ func openAPITestServer(t *testing.T) (*Server, *sql.DB, string, string) {
 	})
 	if err != nil {
 		t.Fatalf("create API fixture profile: %v", err)
+	}
+	if dynamicEnabled != nil {
+		if _, err := scheduler.NewRunner(databaseHandle, scheduler.RunnerOptions{
+			Now: func() time.Time { return apiTestTime },
+		}).Install(context.Background(), scheduler.ScheduleDefinition{
+			ID:                "schedule-api-fixture",
+			ProfileRevisionID: revision.ID,
+			TargetID:          "site-fixture",
+			Protocol:          "mail-register",
+			JobType:           "acquire",
+			Policy:            scheduler.PolicyDynamic,
+			Config:            map[string]any{"enabled": *dynamicEnabled},
+		}); err != nil {
+			t.Fatalf("install API fixture dynamic schedule: %v", err)
+		}
 	}
 	authValue := "fixture-api-auth-value"
 	server := NewServer(ServerOptions{

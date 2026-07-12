@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 )
 
 type ServiceOptions struct {
@@ -44,6 +46,33 @@ func (service *Service) CreateRevision(
 	schemaVersion string,
 	config map[string]any,
 ) (Revision, error) {
+	revision, err := service.prepareRevision(ctx, profileName, schemaVersion, config)
+	if err != nil {
+		return Revision{}, err
+	}
+	return service.repository.createRevision(ctx, revision)
+}
+
+func (service *Service) CreateRevisionWith(
+	ctx context.Context,
+	profileName string,
+	schemaVersion string,
+	config map[string]any,
+	operation func(database.Tx, Revision) error,
+) (Revision, error) {
+	revision, err := service.prepareRevision(ctx, profileName, schemaVersion, config)
+	if err != nil {
+		return Revision{}, err
+	}
+	return service.repository.createRevisionWith(ctx, revision, operation)
+}
+
+func (service *Service) prepareRevision(
+	ctx context.Context,
+	profileName string,
+	schemaVersion string,
+	config map[string]any,
+) (Revision, error) {
 	if profileName == "" || schemaVersion == "" {
 		return Revision{}, fmt.Errorf("profile name and schema version are required")
 	}
@@ -67,7 +96,7 @@ func (service *Service) CreateRevision(
 		ConfigJSON:    canonicalJSON,
 		ContentSHA256: contentHash,
 	}
-	return service.repository.createRevision(ctx, revision)
+	return revision, nil
 }
 
 func (service *Service) SetDefault(ctx context.Context, profileName, revisionID string) (DefaultPointer, error) {

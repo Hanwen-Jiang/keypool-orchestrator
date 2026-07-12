@@ -146,9 +146,10 @@ func TestPersistentInventorySeparatesDeliveredSinkStockFromGitHubSessions(t *tes
 
 	inventory := NewPersistentInventory(databaseHandle, PersistentInventoryOptions{Now: clock.Now})
 	sinkCount, err := inventory.UsableInventory(context.Background(), Schedule{
-		TargetID: "sink-primary",
-		Protocol: "mail-register",
-		JobType:  "site.register",
+		TargetID:   "site-inventory",
+		Protocol:   "mail-register",
+		JobType:    "site.register",
+		ConfigJSON: `{"inventoryTargetId":"sink-primary"}`,
 	})
 	if err != nil {
 		t.Fatalf("read delivered sink inventory: %v", err)

@@ -122,9 +122,11 @@ poolctl run resume RUN_ID
 `profile create` starts the guided wizard by default. It lists installed
 connectors, sites, and sinks; asks only fields from the selected manifests;
 validates those values against their JSON Schemas; renders one redacted diff;
-and creates the immutable revision only after explicit confirmation. Enter
-arrays and objects as JSON. Secret questions accept references and use
-non-echoing input on an interactive terminal.
+and creates the immutable revision only after explicit confirmation. The same
+confirmation atomically installs deterministic per-site schedules, plus an
+independent GitHub-session production schedule when enabled. Enter arrays and
+objects as JSON. Secret questions accept references and use non-echoing input
+on an interactive terminal.
 
 Remote manifest options are resolved only when their question is reached, so
 earlier connection fields are available without resolving secrets into the

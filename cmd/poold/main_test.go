@@ -239,18 +239,19 @@ func TestRunProvidesPersistentInventoryToPoolDemandScheduler(t *testing.T) {
 	if _, err := runner.Install(context.Background(), scheduler.ScheduleDefinition{
 		ID:                "schedule-poold-inventory",
 		ProfileRevisionID: "profile-poold-inventory",
-		TargetID:          "sink-inventory-fixture",
+		TargetID:          "site-inventory-fixture",
 		Protocol:          "mail-register",
 		JobType:           "site.register",
 		Policy:            scheduler.PolicyPoolDemand,
 		Config: scheduler.PoolDemandConfig{
-			MinimumUsable:  1,
-			Target:         1,
-			Lookahead:      0,
-			BurstCap:       1,
-			SnapshotWindow: 2,
-			Concurrency:    1,
-			StockPolicy:    scheduler.StockPolicyManual,
+			InventoryTargetID: "sink-inventory-fixture",
+			MinimumUsable:     1,
+			Target:            1,
+			Lookahead:         0,
+			BurstCap:          1,
+			SnapshotWindow:    2,
+			Concurrency:       1,
+			StockPolicy:       scheduler.StockPolicyManual,
 		},
 	}); err != nil {
 		t.Fatalf("install poold inventory schedule: %v", err)

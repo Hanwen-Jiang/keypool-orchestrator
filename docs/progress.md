@@ -38,6 +38,7 @@
 - Local sink records and route markers are separate owner-only files. Sub2API and custom HTTP sinks resolve secrets only at delivery time, use remote idempotency lookup before upsert, and send fixed public credential projections plus adapter-declared mappings.
 - Legacy JSONL/JSON/CSV imports are read-only, content-address secret material into owner-only files, deduplicate by source fingerprint and credential identity, and commit importer seen-state only after an entire batch parses successfully.
 - Persistent schedules use compare-and-swap decision sequences and store every decision plus random-window or inventory state. Manual CLI, dynamic API, random-window, and pool-demand policies share one trigger service whose created/existing result comes from the job insertion transaction.
+- Confirmed guided profiles compile deterministic schedules by immutable revision, purpose, site target, and policy, then commit the new revision and full schedule batch in one transaction. Site pool-demand schedules keep the acquisition site separate from the inventory sink; GitHub production uses an independent stock target/job and random-window production stops at configured usable stock. Dynamic REST triggers require an exact enabled schedule before job creation.
 - Worker-owned resources are controller-persisted with create/update/quarantine/release semantics, owner-only artifact containment, immutable creation provenance, active inventory, and atomic lease selection. GitHub production and OAuth consumption use independent minimal profile revisions while sharing this resource pool.
 - Worker event sequences are local to one worker process; the controller records them under an attempt-global sequence and retains the worker sequence in sanitized payload evidence. A claimed OTP binds its owner-only material reference to the resource so restart recovery skips mailbox polling and resumes at site execution.
 - Docker Compose uses an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images support native `poold` through `docker run --rm -i` worker commands.
@@ -122,13 +123,15 @@
 - [x] Fresh stale-repair verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages pass, all dependency audits report no known vulnerabilities, and both working-tree and Git-history scans report `findings=0`.
 - [x] Production stale detection is now composed in `poold`: a manifest-driven validator uses the live database discoverer, current selections continue without a checkpoint, a deleted fake Sub2API group produces a validated checkpoint, and the daemon persists `preflight -> paused` while the acquisition runner remains at zero calls.
 - [x] Fresh production-preflight verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. The new preflight package participates in the all-package race run; Node remains 13/13, Python 46/46, dependency audits report no known vulnerabilities, and both scans report `findings=0`.
+- [x] Confirmed guided profiles now install persistent `manual`, `random-window`, `dynamic`, or `pool-demand` schedules per selected site with deterministic IDs and idempotent replay. New revisions and schedule batches roll back together, dynamic REST requests require an exact enabled policy, quiet hours require an explicit IANA timezone, pool-demand inventory is isolated by sink and site, and enabled GitHub stock adds an independent manual/random/pool-demand production schedule.
+- [x] Fresh profile-schedule verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, every Go race package passes, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans both report `findings=0`.
 
 ## Completion Audit Gaps
 
 - [ ] Add production adapters for supported site group/model `optionSource` fields. Installed registry selections and built-in Sub2API sink groups now resolve automatically; unknown site/connector sources return `unsupported_capability` without guessing.
 - [x] `poolctl run resume` reopens a persisted stale-option checkpoint and applies either a run-only override or a new immutable profile revision after one-node confirmation.
 - [x] Production daemon preflight detects newly stale supported remote selections and calls the persisted checkpoint boundary before worker mutation.
-- [ ] Confirmed profile trigger policies must install persistent schedules, including independent GitHub-session stock policy.
+- [x] Confirmed profile trigger policies install persistent schedules, including independent GitHub-session stock policy.
 - [ ] Production `poold` must resolve configured local, Sub2API, and custom sinks rather than only a startup-wide local sink.
 - [ ] Managed-AI must have a production entrypoint that composes the LLM client with MCP verification/registry lifecycle; Prompt-Pack mode is already reachable through `poolmcp`.
 - [ ] Legacy import and diagnostic bundle builders need user-facing operations.
@@ -213,4 +216,4 @@
 
 ## Exact Next Task
 
-Install confirmed profile trigger policies as persistent schedules, including the independent GitHub-session stock policy. Then continue through the ordered gaps in `docs/audit/completion-audit.md`; supported site group/model discovery, Docker, and publication gates remain explicit outstanding work.
+Add production adapters for supported site group/model `optionSource` fields and prove guided selection plus stale preflight against sanitized live endpoints. Then continue through the ordered gaps in `docs/audit/completion-audit.md`; Docker and publication gates remain explicit outstanding work.

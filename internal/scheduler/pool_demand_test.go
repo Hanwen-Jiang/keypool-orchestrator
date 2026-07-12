@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,18 +16,19 @@ func TestPoolDemandUsesPersistedVelocityLookaheadAndBurstCap(t *testing.T) {
 	schedule, err := runner.Install(context.Background(), ScheduleDefinition{
 		ID:                "schedule-demand-fixture",
 		ProfileRevisionID: "profile-scheduler-fixture",
-		TargetID:          "sink-fixture",
+		TargetID:          "site-fixture",
 		Protocol:          "mail-register",
 		JobType:           "site.register",
 		Policy:            PolicyPoolDemand,
 		Config: PoolDemandConfig{
-			MinimumUsable:  15,
-			Target:         12,
-			Lookahead:      2 * time.Hour,
-			BurstCap:       4,
-			SnapshotWindow: 6,
-			Concurrency:    5,
-			StockPolicy:    StockPolicyAutomatic,
+			InventoryTargetID: "sink-fixture",
+			MinimumUsable:     15,
+			Target:            12,
+			Lookahead:         2 * time.Hour,
+			BurstCap:          4,
+			SnapshotWindow:    6,
+			Concurrency:       5,
+			StockPolicy:       StockPolicyAutomatic,
 		},
 	})
 	if err != nil {
@@ -73,7 +75,9 @@ func TestPoolDemandUsesPersistedVelocityLookaheadAndBurstCap(t *testing.T) {
 	}
 	seenKeys := map[string]struct{}{}
 	for _, request := range requests {
-		if request.Source != "pool-demand" || request.Protocol != "mail-register" {
+		if request.Source != "pool-demand" ||
+			request.Protocol != "mail-register" ||
+			request.TargetID != "site-fixture" {
 			t.Fatalf("pool-demand trigger request=%#v", request)
 		}
 		if _, exists := seenKeys[request.TriggerKey]; exists {
@@ -92,5 +96,38 @@ func TestPoolDemandUsesPersistedVelocityLookaheadAndBurstCap(t *testing.T) {
 	}
 	if len(state.Snapshots) != 2 || stored.DecisionSequence != 2 {
 		t.Fatalf("persisted demand schedule=%#v state=%#v", stored, state)
+	}
+}
+
+func TestInstallRejectsSitePoolDemandWithoutInventoryTarget(t *testing.T) {
+	databaseHandle, clock := openSchedulerTestDatabase(t)
+	runner := NewRunner(databaseHandle, RunnerOptions{Now: clock.Now})
+	_, err := runner.Install(context.Background(), ScheduleDefinition{
+		ID:                "schedule-demand-missing-inventory",
+		ProfileRevisionID: "profile-scheduler-fixture",
+		TargetID:          "site-fixture",
+		Protocol:          "mail-register",
+		JobType:           "site.register",
+		Policy:            PolicyPoolDemand,
+		Config: PoolDemandConfig{
+			MinimumUsable:  1,
+			Target:         1,
+			BurstCap:       1,
+			SnapshotWindow: 2,
+			Concurrency:    1,
+			StockPolicy:    StockPolicyAutomatic,
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "inventory target is required") {
+		t.Fatalf("missing pool-demand inventory target error=%v", err)
+	}
+	var count int
+	if err := databaseHandle.QueryRow(
+		"SELECT COUNT(*) FROM schedules WHERE id = 'schedule-demand-missing-inventory'",
+	).Scan(&count); err != nil {
+		t.Fatalf("count rejected pool-demand schedule: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("rejected pool-demand schedule persisted %d rows", count)
 	}
 }

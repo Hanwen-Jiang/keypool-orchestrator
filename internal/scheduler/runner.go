@@ -105,9 +105,13 @@ func (runner *Runner) RunCycle(ctx context.Context) ([]Decision, error) {
 			return decisions, err
 		}
 		observation := Observation{ActiveRuns: activeRuns}
-		if schedule.Policy == PolicyPoolDemand {
+		requiresInventory, err := scheduleRequiresInventory(schedule)
+		if err != nil {
+			return decisions, fmt.Errorf("inspect schedule %q inventory policy: %w", schedule.ID, err)
+		}
+		if requiresInventory {
 			if runner.inventory == nil {
-				return decisions, fmt.Errorf("inventory provider is required for pool-demand schedule %q", schedule.ID)
+				return decisions, fmt.Errorf("inventory provider is required for schedule %q", schedule.ID)
 			}
 			usable, err := runner.inventory.UsableInventory(ctx, schedule)
 			if err != nil {
@@ -122,6 +126,23 @@ func (runner *Runner) RunCycle(ctx context.Context) ([]Decision, error) {
 		decisions = append(decisions, decision)
 	}
 	return decisions, nil
+}
+
+func scheduleRequiresInventory(schedule Schedule) (bool, error) {
+	if schedule.Policy == PolicyPoolDemand {
+		return true, nil
+	}
+	if schedule.Policy != PolicyRandomWindow {
+		return false, nil
+	}
+	var config RandomWindowConfig
+	if err := json.Unmarshal([]byte(schedule.ConfigJSON), &config); err != nil {
+		return false, fmt.Errorf("decode random-window config: %w", err)
+	}
+	if err := validateRandomWindowConfig(config); err != nil {
+		return false, err
+	}
+	return config.StockTarget != nil, nil
 }
 
 func (runner *Runner) listRunnable(ctx context.Context) ([]Schedule, error) {
@@ -177,71 +198,168 @@ func (runner *Runner) activeRuns(ctx context.Context, schedule Schedule) (int, e
 }
 
 func (runner *Runner) Install(ctx context.Context, definition ScheduleDefinition) (Schedule, error) {
-	if err := validateDefinition(definition); err != nil {
+	installed, err := runner.InstallAll(ctx, []ScheduleDefinition{definition})
+	if err != nil {
 		return Schedule{}, err
+	}
+	return installed[0], nil
+}
+
+type preparedScheduleDefinition struct {
+	definition ScheduleDefinition
+	configJSON string
+}
+
+func (runner *Runner) InstallAll(
+	ctx context.Context,
+	definitions []ScheduleDefinition,
+) ([]Schedule, error) {
+	prepared, err := prepareScheduleDefinitions(definitions)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared) == 0 {
+		return []Schedule{}, nil
+	}
+	var installed []Schedule
+	err = database.WithTx(ctx, runner.database, func(transaction database.Tx) error {
+		var err error
+		installed, err = runner.installPrepared(ctx, transaction, prepared)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return installed, nil
+}
+
+func (runner *Runner) InstallAllTx(
+	ctx context.Context,
+	transaction database.Tx,
+	definitions []ScheduleDefinition,
+) ([]Schedule, error) {
+	prepared, err := prepareScheduleDefinitions(definitions)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared) == 0 {
+		return []Schedule{}, nil
+	}
+	return runner.installPrepared(ctx, transaction, prepared)
+}
+
+func prepareScheduleDefinitions(
+	definitions []ScheduleDefinition,
+) ([]preparedScheduleDefinition, error) {
+	prepared := make([]preparedScheduleDefinition, 0, len(definitions))
+	for _, definition := range definitions {
+		configJSON, err := prepareScheduleDefinition(definition)
+		if err != nil {
+			return nil, err
+		}
+		prepared = append(prepared, preparedScheduleDefinition{
+			definition: definition,
+			configJSON: configJSON,
+		})
+	}
+	return prepared, nil
+}
+
+func (runner *Runner) installPrepared(
+	ctx context.Context,
+	transaction database.Tx,
+	prepared []preparedScheduleDefinition,
+) ([]Schedule, error) {
+	now := runner.now().UTC().Format(time.RFC3339Nano)
+	installed := make([]Schedule, 0, len(prepared))
+	for _, item := range prepared {
+		definition := item.definition
+		if _, err := transaction.ExecContext(ctx, `
+				INSERT INTO schedules
+					(id, profile_revision_id, target_id, protocol, job_type, policy,
+					 config_json, state_json, enabled, decision_sequence, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 1, 0, ?, ?)
+				ON CONFLICT(id) DO NOTHING`,
+			definition.ID,
+			definition.ProfileRevisionID,
+			definition.TargetID,
+			definition.Protocol,
+			definition.JobType,
+			definition.Policy,
+			item.configJSON,
+			now,
+			now,
+		); err != nil {
+			return nil, fmt.Errorf("install schedule: %w", err)
+		}
+		stored, err := getSchedule(ctx, transaction, definition.ID)
+		if err != nil {
+			return nil, err
+		}
+		if stored.ProfileRevisionID != definition.ProfileRevisionID ||
+			stored.TargetID != definition.TargetID ||
+			stored.Protocol != definition.Protocol ||
+			stored.JobType != definition.JobType ||
+			stored.Policy != definition.Policy ||
+			stored.ConfigJSON != item.configJSON {
+			return nil, fmt.Errorf(
+				"schedule %q installation conflicts with persisted content",
+				definition.ID,
+			)
+		}
+		installed = append(installed, stored)
+	}
+	return installed, nil
+}
+
+func prepareScheduleDefinition(definition ScheduleDefinition) (string, error) {
+	if err := validateDefinition(definition); err != nil {
+		return "", err
 	}
 	switch definition.Policy {
 	case PolicyRandomWindow:
 		config, ok := definition.Config.(RandomWindowConfig)
 		if !ok {
-			return Schedule{}, fmt.Errorf("random-window schedule requires RandomWindowConfig")
+			return "", fmt.Errorf("random-window schedule requires RandomWindowConfig")
 		}
 		if err := validateRandomWindowConfig(config); err != nil {
-			return Schedule{}, err
+			return "", err
 		}
 	case PolicyPoolDemand:
 		config, ok := definition.Config.(PoolDemandConfig)
 		if !ok {
-			return Schedule{}, fmt.Errorf("pool-demand schedule requires PoolDemandConfig")
+			return "", fmt.Errorf("pool-demand schedule requires PoolDemandConfig")
+		}
+		githubStock := definition.Protocol == "gh-session" &&
+			definition.JobType == "github.session.produce"
+		if !githubStock && blank(config.InventoryTargetID) {
+			return "", fmt.Errorf("pool-demand inventory target is required")
 		}
 		if err := validatePoolDemandConfig(config); err != nil {
-			return Schedule{}, err
+			return "", err
 		}
 	}
 	configJSON, err := encodeObject(definition.Config)
 	if err != nil {
-		return Schedule{}, err
+		return "", err
 	}
-	now := runner.now().UTC().Format(time.RFC3339Nano)
-	if _, err := runner.database.ExecContext(ctx, `
-		INSERT INTO schedules
-			(id, profile_revision_id, target_id, protocol, job_type, policy,
-			 config_json, state_json, enabled, decision_sequence, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 1, 0, ?, ?)
-		ON CONFLICT(id) DO NOTHING`,
-		definition.ID,
-		definition.ProfileRevisionID,
-		definition.TargetID,
-		definition.Protocol,
-		definition.JobType,
-		definition.Policy,
-		configJSON,
-		now,
-		now,
-	); err != nil {
-		return Schedule{}, fmt.Errorf("install schedule: %w", err)
-	}
-	stored, err := runner.Get(ctx, definition.ID)
-	if err != nil {
-		return Schedule{}, err
-	}
-	if stored.ProfileRevisionID != definition.ProfileRevisionID ||
-		stored.TargetID != definition.TargetID ||
-		stored.Protocol != definition.Protocol ||
-		stored.JobType != definition.JobType ||
-		stored.Policy != definition.Policy ||
-		stored.ConfigJSON != configJSON {
-		return Schedule{}, fmt.Errorf("schedule %q installation conflicts with persisted content", definition.ID)
-	}
-	return stored, nil
+	return configJSON, nil
 }
 
 func (runner *Runner) Get(ctx context.Context, scheduleID string) (Schedule, error) {
+	return getSchedule(ctx, runner.database, scheduleID)
+}
+
+type scheduleQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func getSchedule(ctx context.Context, queryer scheduleQueryer, scheduleID string) (Schedule, error) {
 	var schedule Schedule
 	var policy string
 	var enabled int
 	var nextRunAt, lastRunAt sql.NullString
-	if err := runner.database.QueryRowContext(ctx, `
+	if err := queryer.QueryRowContext(ctx, `
 		SELECT id, profile_revision_id, target_id, protocol, job_type, policy,
 		       config_json, state_json, enabled, next_run_at, last_run_at,
 		       decision_sequence, created_at, updated_at
@@ -335,15 +453,45 @@ func (runner *Runner) evaluateRandomWindow(
 			schedule.LastRunAt,
 		)
 	}
+	effectiveTarget, need := 0, 0
+	if config.StockTarget != nil {
+		if observation.UsableInventory == nil || *observation.UsableInventory < 0 {
+			return Decision{}, fmt.Errorf(
+				"random-window stock evaluation requires non-negative usable inventory",
+			)
+		}
+		effectiveTarget = *config.StockTarget
+		need = max(0, effectiveTarget-*observation.UsableInventory)
+		if need == 0 {
+			next := runner.nextRandomRun(scheduledFor, config)
+			decision := Decision{
+				Kind:            DecisionIdleInventory,
+				ScheduleID:      schedule.ID,
+				ScheduledFor:    scheduledFor,
+				NextRunAt:       next,
+				EffectiveTarget: effectiveTarget,
+				Need:            need,
+			}
+			return decision, runner.persistDecision(
+				ctx,
+				schedule,
+				decision,
+				next.Format(time.RFC3339Nano),
+				schedule.LastRunAt,
+			)
+		}
+	}
 	if observation.ActiveRuns < 0 {
 		return Decision{}, fmt.Errorf("active run count cannot be negative")
 	}
 	if observation.ActiveRuns >= config.Concurrency {
 		decision := Decision{
-			Kind:         DecisionDeferredConcurrency,
-			ScheduleID:   schedule.ID,
-			ScheduledFor: scheduledFor,
-			NextRunAt:    scheduledFor,
+			Kind:            DecisionDeferredConcurrency,
+			ScheduleID:      schedule.ID,
+			ScheduledFor:    scheduledFor,
+			NextRunAt:       scheduledFor,
+			EffectiveTarget: effectiveTarget,
+			Need:            need,
 		}
 		return decision, runner.persistDecision(
 			ctx,
@@ -373,13 +521,15 @@ func (runner *Runner) evaluateRandomWindow(
 		next = runner.nextRandomRun(next, config)
 	}
 	decision := Decision{
-		Kind:          DecisionTriggered,
-		ScheduleID:    schedule.ID,
-		ScheduledFor:  scheduledFor,
-		NextRunAt:     next,
-		TriggerCount:  1,
-		TriggerKey:    triggerKey,
-		TriggeredJobs: []string{triggered.JobID},
+		Kind:            DecisionTriggered,
+		ScheduleID:      schedule.ID,
+		ScheduledFor:    scheduledFor,
+		NextRunAt:       next,
+		TriggerCount:    1,
+		TriggerKey:      triggerKey,
+		TriggeredJobs:   []string{triggered.JobID},
+		EffectiveTarget: effectiveTarget,
+		Need:            need,
 	}
 	err = runner.persistDecision(
 		ctx,

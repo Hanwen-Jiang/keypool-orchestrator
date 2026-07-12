@@ -68,6 +68,7 @@
               "max_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Maximum delay", "help": "Maximum persistent random-window delay in seconds." } },
               "quiet_start": { "type": "string", "x-keypool-ui": { "label": "Quiet-hours start", "help": "Optional local quiet-hours start.", "unsetAllowed": true } },
               "quiet_end": { "type": "string", "x-keypool-ui": { "label": "Quiet-hours end", "help": "Optional local quiet-hours end.", "unsetAllowed": true } },
+              "quiet_timezone": { "type": "string", "x-keypool-ui": { "label": "Quiet-hours timezone", "help": "IANA timezone used only when quiet hours are configured.", "unsetAllowed": true } },
               "concurrency": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Trigger concurrency", "help": "Maximum concurrent runs for this trigger." } }
             }
           },
@@ -105,11 +106,22 @@
       },
       "github_stock": {
         "type": "object",
-        "required": ["enabled", "target", "trigger_mode", "lookahead_seconds", "burst_cap", "snapshot_window", "concurrency"],
+        "required": ["enabled", "target", "trigger_mode", "random_window", "lookahead_seconds", "burst_cap", "snapshot_window", "concurrency"],
         "properties": {
           "enabled": { "type": "boolean", "x-keypool-ui": { "label": "GitHub stock policy", "help": "Enable independent GitHub-session production stock control." } },
           "target": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "GitHub session target", "help": "Desired active GitHub-session stock." } },
           "trigger_mode": { "type": "string", "enum": ["manual", "random-window", "pool-demand"], "x-keypool-ui": { "label": "GitHub production trigger", "help": "Configure GitHub-session production independently from site acquisition." } },
+          "random_window": {
+            "type": "object",
+            "required": ["min_seconds", "max_seconds"],
+            "properties": {
+              "min_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "GitHub minimum delay", "help": "Minimum GitHub-session production delay in seconds when random-window is selected." } },
+              "max_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "GitHub maximum delay", "help": "Maximum GitHub-session production delay in seconds when random-window is selected." } },
+              "quiet_start": { "type": "string", "x-keypool-ui": { "label": "GitHub quiet-hours start", "help": "Optional GitHub production quiet-hours start.", "unsetAllowed": true } },
+              "quiet_end": { "type": "string", "x-keypool-ui": { "label": "GitHub quiet-hours end", "help": "Optional GitHub production quiet-hours end.", "unsetAllowed": true } },
+              "quiet_timezone": { "type": "string", "x-keypool-ui": { "label": "GitHub quiet-hours timezone", "help": "IANA timezone used only when GitHub production quiet hours are configured.", "unsetAllowed": true } }
+            }
+          },
           "lookahead_seconds": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "GitHub stock lookahead", "help": "Seconds of session depletion included in the independent stock target." } },
           "burst_cap": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "GitHub production burst cap", "help": "Maximum session-production jobs created by one stock decision." } },
           "snapshot_window": { "type": "integer", "minimum": 2, "x-keypool-ui": { "label": "GitHub inventory window", "help": "Persisted session-stock observations used to estimate depletion." } },

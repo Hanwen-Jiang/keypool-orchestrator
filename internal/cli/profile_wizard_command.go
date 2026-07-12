@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 
+	keydatabase "github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 )
 
 type profileWizardCommitter struct {
 	service       *profiles.Service
+	schedules     *scheduler.Runner
 	profileName   string
 	schemaVersion string
 }
@@ -45,7 +48,11 @@ func (app *application) runProfileWizard(
 		Planner: planner,
 		IO:      newTerminalWizardIO(input, app.stderr),
 		Committer: profileWizardCommitter{
-			service: service, profileName: name, schemaVersion: schemaVersion,
+			service: service,
+			schedules: scheduler.NewRunner(databaseHandle, scheduler.RunnerOptions{
+				Now: app.now,
+			}),
+			profileName: name, schemaVersion: schemaVersion,
 		},
 	}).Run(commandContext, map[string]any{})
 	if err != nil {
@@ -68,8 +75,24 @@ func (committer profileWizardCommitter) Commit(
 	ctx context.Context,
 	values map[string]any,
 ) (string, error) {
-	revision, err := committer.service.CreateRevision(
-		ctx, committer.profileName, committer.schemaVersion, values,
+	if _, err := scheduler.DefinitionsFromProfile("profile-revision-preflight", values); err != nil {
+		return "", fmt.Errorf("validate guided profile schedules: %w", err)
+	}
+	revision, err := committer.service.CreateRevisionWith(
+		ctx,
+		committer.profileName,
+		committer.schemaVersion,
+		values,
+		func(transaction keydatabase.Tx, revision profiles.Revision) error {
+			definitions, err := scheduler.DefinitionsFromProfile(revision.ID, values)
+			if err != nil {
+				return fmt.Errorf("build guided profile schedules: %w", err)
+			}
+			if _, err := committer.schedules.InstallAllTx(ctx, transaction, definitions); err != nil {
+				return fmt.Errorf("install guided profile schedules: %w", err)
+			}
+			return nil
+		},
 	)
 	if err != nil {
 		return "", err

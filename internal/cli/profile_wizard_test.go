@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 )
 
 func TestProfileCreateRunsInstalledCapabilityWizardBeforePersisting(t *testing.T) {
@@ -88,6 +90,267 @@ func TestProfileCreateRunsInstalledCapabilityWizardBeforePersisting(t *testing.T
 	}
 	if got, exists := keyconfig.Lookup(config, "sinks.selected"); !exists || !equalStringValues(got, []string{"sink-guided"}) {
 		t.Errorf("guided selected sinks=%#v exists=%t", got, exists)
+	}
+}
+
+func TestProfileWizardInstallsConfirmedManualScheduleIdempotently(t *testing.T) {
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+
+	var revisionID string
+	for attempt := 0; attempt < 2; attempt++ {
+		var stdout, stderr bytes.Buffer
+		root := NewRoot(Dependencies{
+			DataDirectory: dataDirectory,
+			Stdout:        &stdout,
+			Stderr:        &stderr,
+		})
+		root.SetIn(strings.NewReader(guidedProfileAnswers(
+			dataDirectory, "https://mail-address.guided.invalid/allocate", "yes",
+		)))
+		root.SetArgs([]string{"profile", "create", "--name", "guided-scheduled"})
+		if err := root.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("execute guided profile create attempt %d: %v stderr=%s", attempt+1, err, stderr.String())
+		}
+		var result profileResult
+		if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &result); err != nil {
+			t.Fatalf("decode guided profile result attempt %d: %v output=%s", attempt+1, err, stdout.String())
+		}
+		if revisionID == "" {
+			revisionID = result.RevisionID
+		} else if result.RevisionID != revisionID {
+			t.Fatalf("repeat guided profile revision=%q want %q", result.RevisionID, revisionID)
+		}
+	}
+
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open scheduled guided profile database: %v", err)
+	}
+	defer databaseHandle.Close()
+	var count int
+	if err := databaseHandle.QueryRow(`
+		SELECT COUNT(*)
+		FROM schedules
+		WHERE profile_revision_id = ?
+		  AND target_id = 'site-guided'
+		  AND protocol = 'mail-register'
+		  AND job_type = 'site.register'
+		  AND policy = 'manual'
+		  AND config_json = '{}'`, revisionID).Scan(&count); err != nil {
+		t.Fatalf("count guided manual schedules: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("guided manual schedule count=%d want 1", count)
+	}
+}
+
+func TestProfileWizardInstallsIndependentGitHubStockSchedule(t *testing.T) {
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(githubStockGuidedProfileAnswers(dataDirectory, "yes")))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-github-stock"})
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("execute GitHub stock guided profile create: %v stderr=%s", err, stderr.String())
+	}
+	var result profileResult
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &result); err != nil {
+		t.Fatalf("decode GitHub stock guided result: %v output=%s", err, stdout.String())
+	}
+
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open GitHub stock guided database: %v", err)
+	}
+	defer databaseHandle.Close()
+	rows, err := databaseHandle.Query(`
+		SELECT target_id, job_type, policy, config_json
+		FROM schedules
+		WHERE profile_revision_id = ?
+		ORDER BY target_id`, result.RevisionID)
+	if err != nil {
+		t.Fatalf("query GitHub stock guided schedules: %v", err)
+	}
+	defer rows.Close()
+	type storedSchedule struct {
+		targetID, jobType, policy, configJSON string
+	}
+	var schedules []storedSchedule
+	for rows.Next() {
+		var stored storedSchedule
+		if err := rows.Scan(&stored.targetID, &stored.jobType, &stored.policy, &stored.configJSON); err != nil {
+			t.Fatalf("scan GitHub stock guided schedule: %v", err)
+		}
+		schedules = append(schedules, stored)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate GitHub stock guided schedules: %v", err)
+	}
+	if len(schedules) != 2 {
+		t.Fatalf("GitHub stock guided schedules=%#v", schedules)
+	}
+	stock, acquisition := schedules[0], schedules[1]
+	if stock.targetID != "github-session-stock" ||
+		stock.jobType != "github.session.produce" ||
+		stock.policy != "pool-demand" {
+		t.Fatalf("GitHub stock persisted schedule=%#v", stock)
+	}
+	var stockConfig scheduler.PoolDemandConfig
+	if err := json.Unmarshal([]byte(stock.configJSON), &stockConfig); err != nil {
+		t.Fatalf("decode GitHub stock persisted config: %v", err)
+	}
+	if stockConfig.InventoryTargetID != "" ||
+		stockConfig.MinimumUsable != 3 ||
+		stockConfig.Target != 3 ||
+		stockConfig.Lookahead != 2*time.Minute ||
+		stockConfig.BurstCap != 2 ||
+		stockConfig.SnapshotWindow != 4 ||
+		stockConfig.Concurrency != 2 ||
+		stockConfig.StockPolicy != scheduler.StockPolicyAutomatic {
+		t.Fatalf("GitHub stock persisted config=%#v", stockConfig)
+	}
+	if acquisition.targetID != "site-guided" ||
+		acquisition.jobType != "site.oauth.consume" ||
+		acquisition.policy != "manual" ||
+		acquisition.configJSON != "{}" {
+		t.Fatalf("GitHub acquisition persisted schedule=%#v", acquisition)
+	}
+}
+
+func TestProfileWizardRejectsInvalidScheduleBeforePersistingRevision(t *testing.T) {
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+
+	answers := strings.Join([]string{
+		"mail-register",
+		"mail-address-guided",
+		"mail-message-guided",
+		`["site-guided"]`,
+		`["sink-guided"]`,
+		"random-window",
+		"https://mail-address.guided.invalid/allocate",
+		"env://GUIDED_MAIL_TOKEN",
+		"https://mail-message.guided.invalid/messages",
+		"guided-{site}",
+		filepath.Join(dataDirectory, "guided-records"),
+		"guided-key",
+		"1",
+		"120",
+		"60",
+		"",
+		"22:00",
+		"UTC",
+		"yes",
+	}, "\n") + "\n"
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(answers))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-invalid-schedule"})
+	err := root.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "quiet-hours start, end, and timezone") {
+		t.Fatalf("invalid guided schedule error=%v stderr=%s", err, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("invalid guided schedule wrote success output: %s", stdout.String())
+	}
+
+	databaseHandle, openErr := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if openErr != nil {
+		t.Fatalf("open invalid schedule database: %v", openErr)
+	}
+	defer databaseHandle.Close()
+	var revisionCount, scheduleCount int
+	if err := databaseHandle.QueryRow(`
+		SELECT COUNT(*)
+		FROM profile_revisions
+		WHERE profile_name = 'guided-invalid-schedule'`).Scan(&revisionCount); err != nil {
+		t.Fatalf("count invalid schedule revisions: %v", err)
+	}
+	if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM schedules").Scan(&scheduleCount); err != nil {
+		t.Fatalf("count invalid guided schedules: %v", err)
+	}
+	if revisionCount != 0 || scheduleCount != 0 {
+		t.Fatalf(
+			"invalid guided schedule persisted revisions=%d schedules=%d",
+			revisionCount,
+			scheduleCount,
+		)
+	}
+}
+
+func TestProfileWizardScheduleInstallRollsBackAsOneBatch(t *testing.T) {
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(t.TempDir(), "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open atomic schedule database: %v", err)
+	}
+	defer databaseHandle.Close()
+	values := map[string]any{
+		"protocol": "mail-register",
+		"sites": map[string]any{
+			"selected": []any{"site-a", "site-b"},
+		},
+		"triggers": map[string]any{"mode": "immediate"},
+	}
+	service := profiles.NewService(
+		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{},
+	)
+	if _, err := databaseHandle.Exec(`
+		CREATE TRIGGER fail_second_guided_schedule
+		BEFORE INSERT ON schedules
+		WHEN NEW.target_id = 'site-b'
+		BEGIN
+			SELECT RAISE(ABORT, 'fixture second schedule failure');
+		END`); err != nil {
+		t.Fatalf("install atomic schedule failure trigger: %v", err)
+	}
+	committer := profileWizardCommitter{
+		service:       service,
+		schedules:     scheduler.NewRunner(databaseHandle, scheduler.RunnerOptions{}),
+		profileName:   "guided-atomic-schedules",
+		schemaVersion: "v1",
+	}
+	if _, err := committer.Commit(context.Background(), values); err == nil ||
+		!strings.Contains(err.Error(), "fixture second schedule failure") {
+		t.Fatalf("atomic schedule commit error=%v", err)
+	}
+	var scheduleCount, revisionCount int
+	if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM schedules").Scan(&scheduleCount); err != nil {
+		t.Fatalf("count schedules after atomic failure: %v", err)
+	}
+	if err := databaseHandle.QueryRow(`
+		SELECT COUNT(*)
+		FROM profile_revisions
+		WHERE profile_name = 'guided-atomic-schedules'`).Scan(&revisionCount); err != nil {
+		t.Fatalf("count revisions after atomic failure: %v", err)
+	}
+	if scheduleCount != 0 || revisionCount != 0 {
+		t.Fatalf(
+			"failed profile commit persisted revisions=%d schedules=%d",
+			revisionCount,
+			scheduleCount,
+		)
 	}
 }
 
@@ -395,6 +658,36 @@ func guidedProfileAnswers(dataDirectory, allocationEndpoint, confirmation string
 		`["sink-guided"]`,
 		"immediate",
 		allocationEndpoint,
+		"env://GUIDED_MAIL_TOKEN",
+		"https://mail-message.guided.invalid/messages",
+		"guided-{site}",
+		filepath.Join(dataDirectory, "guided-records"),
+		"guided-key",
+		confirmation,
+	}, "\n") + "\n"
+}
+
+func githubStockGuidedProfileAnswers(dataDirectory, confirmation string) string {
+	return strings.Join([]string{
+		"gh-session",
+		"mail-address-guided",
+		"mail-message-guided",
+		`["site-guided"]`,
+		`["sink-guided"]`,
+		"immediate",
+		"2",
+		"2",
+		"true",
+		"120",
+		"90",
+		"30",
+		"",
+		"",
+		"",
+		"4",
+		"3",
+		"pool-demand",
+		"https://mail-address.guided.invalid/allocate",
 		"env://GUIDED_MAIL_TOKEN",
 		"https://mail-message.guided.invalid/messages",
 		"guided-{site}",

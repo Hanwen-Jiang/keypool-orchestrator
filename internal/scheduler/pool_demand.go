@@ -17,13 +17,14 @@ const (
 )
 
 type PoolDemandConfig struct {
-	MinimumUsable  int           `json:"minimumUsable"`
-	Target         int           `json:"target"`
-	Lookahead      time.Duration `json:"lookahead"`
-	BurstCap       int           `json:"burstCap"`
-	SnapshotWindow int           `json:"snapshotWindow"`
-	Concurrency    int           `json:"concurrency"`
-	StockPolicy    StockPolicy   `json:"stockPolicy"`
+	InventoryTargetID string        `json:"inventoryTargetId,omitempty"`
+	MinimumUsable     int           `json:"minimumUsable"`
+	Target            int           `json:"target"`
+	Lookahead         time.Duration `json:"lookahead"`
+	BurstCap          int           `json:"burstCap"`
+	SnapshotWindow    int           `json:"snapshotWindow"`
+	Concurrency       int           `json:"concurrency"`
+	StockPolicy       StockPolicy   `json:"stockPolicy"`
 }
 
 type InventorySnapshot struct {
@@ -36,6 +37,9 @@ type poolDemandState struct {
 }
 
 func validatePoolDemandConfig(config PoolDemandConfig) error {
+	if config.InventoryTargetID != "" && blank(config.InventoryTargetID) {
+		return fmt.Errorf("pool-demand inventory target must not contain surrounding whitespace")
+	}
 	if config.MinimumUsable < 0 || config.Target < 0 {
 		return fmt.Errorf("pool-demand inventory targets cannot be negative")
 	}

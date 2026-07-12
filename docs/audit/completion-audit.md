@@ -4,6 +4,10 @@
 **Audited commit:** `b190fe7`
 **Authority:** `docs/goal-prompts/2026-07-11-build-go-keypool-orchestrator.md`
 
+This file is the immutable point-in-time audit for `b190fe7`, not the live
+completion ledger. Later closures and fresh verification evidence are tracked
+in `docs/progress.md`.
+
 This audit distinguishes implemented packages from user-reachable production
 flows. A unit test proves the package behavior it executes; it does not prove
 that `poolctl`, `poold`, or `poolmcp` composes that package for a new user.

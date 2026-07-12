@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ func TestDynamicTriggerDeduplicatesThroughSharedJobCreation(t *testing.T) {
 			"site": map[string]any{"group": "fixture-group"},
 		},
 	}
+	installEnabledDynamicSchedule(t, databaseHandle, clock, "schedule-dynamic-fixture", request)
 
 	first, err := service.Trigger(context.Background(), request)
 	if err != nil {
@@ -79,6 +81,7 @@ func TestConcurrentDynamicTriggersReportExactlyOneCreatedJob(t *testing.T) {
 		TriggerKey:        "dynamic-concurrent-request",
 		Source:            "dynamic-api",
 	}
+	installEnabledDynamicSchedule(t, databaseHandle, clock, "schedule-dynamic-concurrent", request)
 	const callers = 16
 	start := make(chan struct{})
 	results := make(chan TriggerResult, callers)
@@ -124,5 +127,29 @@ func TestConcurrentDynamicTriggersReportExactlyOneCreatedJob(t *testing.T) {
 	}
 	if jobCount != 1 {
 		t.Fatalf("concurrent dynamic jobs=%d want 1", jobCount)
+	}
+}
+
+func installEnabledDynamicSchedule(
+	t *testing.T,
+	databaseHandle *sql.DB,
+	clock *schedulerClock,
+	scheduleID string,
+	request TriggerRequest,
+) {
+	t.Helper()
+	if _, err := NewRunner(databaseHandle, RunnerOptions{Now: clock.Now}).Install(
+		context.Background(),
+		ScheduleDefinition{
+			ID:                scheduleID,
+			ProfileRevisionID: request.ProfileRevisionID,
+			TargetID:          request.TargetID,
+			Protocol:          request.Protocol,
+			JobType:           request.JobType,
+			Policy:            PolicyDynamic,
+			Config:            map[string]any{"enabled": true},
+		},
+	); err != nil {
+		t.Fatalf("install enabled dynamic schedule: %v", err)
 	}
 }

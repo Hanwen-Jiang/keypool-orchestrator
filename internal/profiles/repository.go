@@ -17,6 +17,14 @@ func NewRepository(databaseHandle *sql.DB) *Repository {
 }
 
 func (repository *Repository) createRevision(ctx context.Context, desired Revision) (Revision, error) {
+	return repository.createRevisionWith(ctx, desired, nil)
+}
+
+func (repository *Repository) createRevisionWith(
+	ctx context.Context,
+	desired Revision,
+	operation func(database.Tx, Revision) error,
+) (Revision, error) {
 	var created Revision
 	err := database.WithTx(ctx, repository.database, func(transaction database.Tx) error {
 		if _, err := transaction.ExecContext(ctx, `
@@ -45,6 +53,9 @@ func (repository *Repository) createRevision(ctx context.Context, desired Revisi
 		}
 		if created.SchemaVersion != desired.SchemaVersion || created.ConfigJSON != desired.ConfigJSON {
 			return fmt.Errorf("profile revision content hash collision")
+		}
+		if operation != nil {
+			return operation(transaction, created)
 		}
 		return nil
 	})

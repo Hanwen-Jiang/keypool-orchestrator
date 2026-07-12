@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -17,12 +18,14 @@ type TriggerServiceOptions struct {
 }
 
 type TriggerService struct {
+	database *sql.DB
 	jobs     *jobs.Service
 	profiles *profiles.Repository
 }
 
 func NewTriggerService(databaseHandle *sql.DB, options TriggerServiceOptions) *TriggerService {
 	return &TriggerService{
+		database: databaseHandle,
 		jobs:     jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: options.Now}),
 		profiles: profiles.NewRepository(databaseHandle),
 	}
@@ -34,6 +37,11 @@ func (service *TriggerService) Trigger(
 ) (TriggerResult, error) {
 	if err := validateTriggerRequest(request); err != nil {
 		return TriggerResult{}, err
+	}
+	if request.Source == "dynamic-api" {
+		if err := service.authorizeDynamicTrigger(ctx, request); err != nil {
+			return TriggerResult{}, err
+		}
 	}
 	revision, err := service.profiles.GetRevision(ctx, request.ProfileRevisionID)
 	if err != nil {
@@ -89,6 +97,43 @@ func (service *TriggerService) Trigger(
 		return TriggerResult{}, err
 	}
 	return TriggerResult{JobID: job.ID, Existing: !created}, nil
+}
+
+func (service *TriggerService) authorizeDynamicTrigger(
+	ctx context.Context,
+	request TriggerRequest,
+) error {
+	var rowEnabled int
+	var configJSON string
+	err := service.database.QueryRowContext(ctx, `
+		SELECT enabled, config_json
+		FROM schedules
+		WHERE profile_revision_id = ?
+		  AND target_id = ?
+		  AND protocol = ?
+		  AND job_type = ?
+		  AND policy = 'dynamic'`,
+		request.ProfileRevisionID,
+		request.TargetID,
+		request.Protocol,
+		request.JobType,
+	).Scan(&rowEnabled, &configJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("dynamic trigger has no matching enabled schedule")
+	}
+	if err != nil {
+		return fmt.Errorf("load dynamic trigger schedule: %w", err)
+	}
+	var config struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
+		return fmt.Errorf("decode dynamic trigger schedule: %w", err)
+	}
+	if rowEnabled != 1 || !config.Enabled {
+		return fmt.Errorf("dynamic trigger schedule is disabled")
+	}
+	return nil
 }
 
 func validateTriggerRequest(request TriggerRequest) error {

@@ -18,6 +18,7 @@ type RandomWindowConfig struct {
 	MaximumDelay time.Duration     `json:"maximumDelay"`
 	Concurrency  int               `json:"concurrency"`
 	QuietHours   *QuietHoursConfig `json:"quietHours,omitempty"`
+	StockTarget  *int              `json:"stockTarget,omitempty"`
 }
 
 func validateRandomWindowConfig(config RandomWindowConfig) error {
@@ -26,6 +27,9 @@ func validateRandomWindowConfig(config RandomWindowConfig) error {
 	}
 	if config.Concurrency < 1 {
 		return fmt.Errorf("random window concurrency must be positive")
+	}
+	if config.StockTarget != nil && *config.StockTarget < 0 {
+		return fmt.Errorf("random window stock target cannot be negative")
 	}
 	if config.QuietHours != nil {
 		start, err := parseClockMinutes(config.QuietHours.Start)
