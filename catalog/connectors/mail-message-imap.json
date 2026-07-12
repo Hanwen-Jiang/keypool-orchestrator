@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "mail-message-imap",
+  "kind": "mail-message",
+  "version": "1.0.0",
+  "implementation": {"type": "python", "workerId": "compatibility-python"},
+  "capabilities": ["mail.message.imap", "mail.message.snapshot", "mail.message.claim"],
+  "taskTypes": ["mail.otp.poll"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["source", "auth_ref", "imap"],
+    "properties": {
+      "source": {
+        "type": "string",
+        "const": "imap",
+        "x-keypool-ui": {"label": "Message source", "help": "Use the explicit IMAP transport."}
+      },
+      "auth_ref": {
+        "type": "string",
+        "x-keypool-ui": {"label": "IMAP credential", "help": "Request-scoped mailbox credential reference.", "secret": true}
+      },
+      "imap": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host", "port", "tls_mode", "folder", "timeout_ms", "max_messages", "max_message_bytes"],
+        "properties": {
+          "host": {"type": "string", "x-keypool-ui": {"label": "IMAP host", "help": "Exact server host without a scheme."}},
+          "port": {"type": "integer", "minimum": 1, "maximum": 65535, "x-keypool-ui": {"label": "IMAP port", "help": "Exact server port."}},
+          "tls_mode": {"type": "string", "enum": ["implicit", "plain"], "x-keypool-ui": {"label": "IMAP TLS mode", "help": "Explicit implicit-TLS or plain connection; STARTTLS is not inferred."}},
+          "folder": {"type": "string", "minLength": 1, "maxLength": 255, "x-keypool-ui": {"label": "IMAP folder", "help": "Read-only mailbox folder."}},
+          "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 60000, "x-keypool-ui": {"label": "IMAP timeout", "help": "Connection and operation timeout."}},
+          "max_messages": {"type": "integer", "minimum": 1, "maximum": 1000, "x-keypool-ui": {"label": "Maximum messages", "help": "Maximum UIDs fetched per poll."}},
+          "max_message_bytes": {"type": "integer", "minimum": 1024, "maximum": 4194304, "x-keypool-ui": {"label": "Maximum message bytes", "help": "Hard per-message byte limit."}}
+        }
+      }
+    }
+  },
+  "secretFields": ["/auth_ref"],
+  "healthCheck": {"taskType": "mail.message.health", "timeoutMs": 5000}
+}

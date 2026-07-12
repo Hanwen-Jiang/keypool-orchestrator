@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "mail-message-pop3",
+  "kind": "mail-message",
+  "version": "1.0.0",
+  "implementation": {"type": "python", "workerId": "compatibility-python"},
+  "capabilities": ["mail.message.pop3", "mail.message.snapshot", "mail.message.claim"],
+  "taskTypes": ["mail.otp.poll"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["source", "auth_ref", "pop3"],
+    "properties": {
+      "source": {
+        "type": "string",
+        "const": "pop3",
+        "x-keypool-ui": {"label": "Message source", "help": "Use the explicit POP3 transport."}
+      },
+      "auth_ref": {
+        "type": "string",
+        "x-keypool-ui": {"label": "POP3 credential", "help": "Request-scoped mailbox credential reference.", "secret": true}
+      },
+      "pop3": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["host", "port", "tls_mode", "timeout_ms", "max_messages", "max_message_bytes"],
+        "properties": {
+          "host": {"type": "string", "x-keypool-ui": {"label": "POP3 host", "help": "Exact server host without a scheme."}},
+          "port": {"type": "integer", "minimum": 1, "maximum": 65535, "x-keypool-ui": {"label": "POP3 port", "help": "Exact server port."}},
+          "tls_mode": {"type": "string", "enum": ["implicit", "plain"], "x-keypool-ui": {"label": "POP3 TLS mode", "help": "Explicit implicit-TLS or plain connection."}},
+          "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 60000, "x-keypool-ui": {"label": "POP3 timeout", "help": "Connection and operation timeout."}},
+          "max_messages": {"type": "integer", "minimum": 1, "maximum": 1000, "x-keypool-ui": {"label": "Maximum messages", "help": "Maximum UIDL entries retrieved per poll."}},
+          "max_message_bytes": {"type": "integer", "minimum": 1024, "maximum": 4194304, "x-keypool-ui": {"label": "Maximum message bytes", "help": "Hard per-message byte limit."}}
+        }
+      }
+    }
+  },
+  "secretFields": ["/auth_ref"],
+  "healthCheck": {"taskType": "mail.message.health", "timeoutMs": 5000}
+}

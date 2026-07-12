@@ -243,16 +243,29 @@ func (runner *Runner) runMailOTP(
 			Deadline:          runner.now().UTC().Add(2 * time.Minute),
 			RunDirectory:      otpDirectory,
 			Config: map[string]any{
-				"mode":          "fixture",
-				"messageSource": "mail-api",
+				"mode":               "fixture",
+				"phase":              "poll",
+				"identityRef":        config.SourceIdentityRef,
+				"purpose":            "site-registration",
+				"snapshotResourceId": mailSnapshotResourceID(job.ID, attempt.ID),
+				"messageSource":      "mail-api",
 				"address": map[string]any{
 					"resourceId":    config.MailboxResourceID,
 					"addressSecret": mailAddressInput,
 				},
-				"site":               mailFixture["site"],
-				"snapshotMessageIds": snapshotMessageIDs(mailFixture["before"]),
-				"apiMapping":         mailFixture["apiMapping"],
-				"fixture":            map[string]any{"messages": mailFixture["after"]},
+				"site": mailFixture["site"],
+				"snapshot": map[string]any{
+					"resourceId":        mailSnapshotResourceID(job.ID, attempt.ID),
+					"mailboxResourceId": config.MailboxResourceID,
+					"identityRef":       config.SourceIdentityRef,
+					"purpose":           "site-registration",
+					"messageIds":        snapshotMessageIDs(mailFixture["before"]),
+					"capturedAt":        mailFixtureSiteRequestedAfter(mailFixture),
+				},
+				"fixture": map[string]any{
+					"apiMapping": mailFixture["apiMapping"],
+					"messages":   mailFixture["after"],
+				},
 			},
 			TransientSecrets: map[string]string{},
 			Leases:           []contracts.ResourceLease{contractLease},
@@ -321,6 +334,17 @@ func validateMailRegisterConfig(config mailRegisterConfig) error {
 func mailboxLeaseID(resourceID, attemptID string) string {
 	digest := sha256.Sum256([]byte(resourceID + "\x00" + attemptID))
 	return fmt.Sprintf("lease-mailbox-%x", digest[:])
+}
+
+func mailSnapshotResourceID(jobID, attemptID string) string {
+	digest := sha256.Sum256([]byte(jobID + "\x00" + attemptID + "\x00mail-snapshot"))
+	return fmt.Sprintf("mail-snapshot-%x", digest[:16])
+}
+
+func mailFixtureSiteRequestedAfter(fixture map[string]any) string {
+	site, _ := fixture["site"].(map[string]any)
+	requestedAfter, _ := site["requestedAfter"].(string)
+	return requestedAfter
 }
 
 func workerLease(lease jobs.Lease) (contracts.ResourceLease, error) {

@@ -51,6 +51,13 @@ class SiteContext:
         )
         if not site_id or not name or not base_url:
             raise ValueError("mail site context is incomplete")
+        max_clock_skew = value.get("maxClockSkewSeconds", 120.0)
+        if (
+            isinstance(max_clock_skew, bool)
+            or not isinstance(max_clock_skew, (int, float))
+            or not 0 <= float(max_clock_skew) <= 600
+        ):
+            raise ValueError("mail site clock skew is invalid")
         return cls(
             site_id=site_id,
             name=name,
@@ -58,6 +65,7 @@ class SiteContext:
             sender_domains=sender_domains,
             subject_terms=subject_terms,
             requested_after=requested_after,
+            max_clock_skew_seconds=float(max_clock_skew),
         )
 
 
@@ -112,6 +120,16 @@ class MailTimeoutError(TimeoutError):
 
 class MailCancelledError(RuntimeError):
     code = "mail_poll_cancelled"
+
+
+class MailTransportError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("mail transport failed")
+
+
+class MailRemoteShapeError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("mail response shape changed")
 
 
 class MailProvider(Protocol):

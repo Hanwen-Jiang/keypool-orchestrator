@@ -18,9 +18,11 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkerProcess:
-    def __init__(self) -> None:
+    def __init__(self, env_overrides: dict[str, str] | None = None) -> None:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(PACKAGE_ROOT / "src")
+        env["KEYPOOL_ENABLE_LIVE_WORKERS"] = "0"
+        env.update(env_overrides or {})
         self.process = subprocess.Popen(
             [sys.executable, "-m", "keypool_compat.worker"],
             cwd=PACKAGE_ROOT,
@@ -117,7 +119,11 @@ def job_request(
         "taskType": "hello.echo",
         "deadline": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)),
         "runDirectory": f"/run/keypool/jobs/{job_id}",
-        "config": {"message": f"visible {secret}", "delayMs": delay_ms},
+        "config": {
+            "mode": "fixture",
+            "message": f"visible {secret}",
+            "delayMs": delay_ms,
+        },
         "transientSecrets": {"fixture": secret} if secret else {},
         "leases": [],
     }
@@ -138,15 +144,29 @@ def mail_task_request(run_directory: str) -> tuple[dict[str, Any], str]:
         "deadline": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)),
         "runDirectory": run_directory,
         "config": {
+            "mode": "fixture",
+            "phase": "poll",
+            "identityRef": "identity-python-mail-otp",
+            "purpose": "site-registration",
+            "snapshotResourceId": "snapshot-python-mail-otp",
             "messageSource": "mail-api",
             "address": {
                 "resourceId": fixture["address"]["resourceId"],
                 "addressSecret": "fixture.mail.address",
             },
             "site": fixture["site"],
-            "snapshotMessageIds": ["message-old"],
-            "apiMapping": fixture["apiMapping"],
-            "fixture": {"messages": fixture["after"]},
+            "snapshot": {
+                "resourceId": "snapshot-python-mail-otp",
+                "mailboxResourceId": fixture["address"]["resourceId"],
+                "identityRef": "identity-python-mail-otp",
+                "purpose": "site-registration",
+                "messageIds": ["message-old"],
+                "capturedAt": fixture["site"]["requestedAfter"],
+            },
+            "fixture": {
+                "apiMapping": fixture["apiMapping"],
+                "messages": fixture["after"],
+            },
         },
         "transientSecrets": {"fixture.mail.address": address},
         "leases": [
@@ -307,7 +327,7 @@ class ProtocolTest(unittest.TestCase):
                     "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60)
                 ),
                 "runDirectory": run_directory,
-                "config": fixture,
+                "config": {"mode": "fixture", **fixture},
                 "transientSecrets": {},
                 "leases": [],
             }
@@ -323,6 +343,45 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(inspection["panelFamily"], "new-api")
             self.assertFalse(inspection["proposalVerified"])
 
+        self.worker.stop()
+
+    def test_request_mode_is_required_and_must_be_advertised(self) -> None:
+        self.worker.send(initialize_request())
+        self.worker.next_message()
+
+        missing = job_request(job_id="job-mode-missing", attempt_id="attempt-mode-missing")
+        del missing["config"]["mode"]
+        self.worker.send({"jsonrpc": "2.0", "id": 2, "method": "execute", "params": missing})
+        self.assertEqual(self.worker.next_message()["error"]["code"], -32005)
+
+        unsupported = job_request(
+            job_id="job-mode-unsupported", attempt_id="attempt-mode-unsupported"
+        )
+        unsupported["config"]["mode"] = "live"
+        self.worker.send(
+            {"jsonrpc": "2.0", "id": 3, "method": "execute", "params": unsupported}
+        )
+        self.assertEqual(self.worker.next_message()["error"]["code"], -32004)
+        self.worker.stop()
+
+    def test_live_mail_mode_rejects_fixture_fields_before_acceptance(self) -> None:
+        self.worker.terminate()
+        self.worker = WorkerProcess({"KEYPOOL_ENABLE_LIVE_WORKERS": "1"})
+        self.worker.send(initialize_request())
+        initialized = self.worker.next_message()["result"]
+        capabilities = {
+            item["name"]: item["modes"] for item in initialized["manifest"]["capabilities"]
+        }
+        self.assertEqual(capabilities["mail.otp.poll"], ["fixture", "live"])
+
+        with tempfile.TemporaryDirectory(prefix="keypool-python-live-mail-") as run_directory:
+            request, _address = mail_task_request(run_directory)
+            request["config"]["mode"] = "live"
+            self.worker.send(
+                {"jsonrpc": "2.0", "id": 2, "method": "execute", "params": request}
+            )
+            response = self.worker.next_message()
+            self.assertEqual(response["error"]["code"], -32005)
         self.worker.stop()
 
 

@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from keypool_compat.mail.contracts import AddressRef, MailboxLease
+import pytest
+
+from keypool_compat.mail.contracts import (
+    AddressRef,
+    MailCancelledError,
+    MailRemoteShapeError,
+    MailboxLease,
+)
 from keypool_compat.mail.pop3 import Pop3Config, StdlibPop3Transport
 
 
@@ -47,7 +55,7 @@ def test_stdlib_pop3_transport_uses_uidl_and_attempt_inputs() -> None:
         ]
     )
     transport = StdlibPop3Transport(
-        Pop3Config(host="pop.fixture.invalid", port=995, use_ssl=True),
+        Pop3Config.from_live_mapping(pop3_config()),
         connector=lambda _config: connection,
     )
     lease = MailboxLease(
@@ -65,3 +73,103 @@ def test_stdlib_pop3_transport_uses_uidl_and_attempt_inputs() -> None:
     assert connection.user_value == "fixture.user@recipient.invalid"
     assert connection.auth_value == FIXTURE_MAIL_AUTH
     assert connection.closed is True
+
+
+def pop3_config(**updates: Any) -> dict[str, Any]:
+    value: dict[str, Any] = {
+        "host": "pop.fixture.invalid",
+        "port": 995,
+        "tlsMode": "implicit",
+        "timeoutMs": 12000,
+        "maxMessages": 100,
+        "maxMessageBytes": 1048576,
+    }
+    value.update(updates)
+    return value
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"host": "pop fixture invalid"},
+        {"port": 65536},
+        {"tlsMode": "starttls"},
+        {"timeoutMs": 0},
+        {"maxMessages": 0},
+        {"maxMessageBytes": 100},
+    ],
+)
+def test_pop3_live_config_rejects_missing_or_ambiguous_values(updates: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        Pop3Config.from_live_mapping(pop3_config(**updates))
+
+
+def test_pop3_transport_cancels_between_retrievals_and_quits() -> None:
+    connection = FakePop3Connection(
+        [
+            ("uid-old", (FIXTURE_ROOT / "alpha-old.eml").read_bytes()),
+            ("uid-new", (FIXTURE_ROOT / "alpha-new.eml").read_bytes()),
+        ]
+    )
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 2
+
+    transport = StdlibPop3Transport(
+        Pop3Config.from_live_mapping(pop3_config()),
+        connector=lambda _config: connection,
+        cancelled=cancelled,
+    )
+
+    with pytest.raises(MailCancelledError):
+        transport.list_messages(mailbox_lease())
+    assert connection.closed is True
+
+
+def test_pop3_transport_rejects_duplicate_uidl_and_oversized_messages() -> None:
+    duplicate = FakePop3Connection(
+        [
+            ("uid-same", (FIXTURE_ROOT / "alpha-old.eml").read_bytes()),
+            ("uid-same", (FIXTURE_ROOT / "alpha-new.eml").read_bytes()),
+        ]
+    )
+    duplicate_transport = StdlibPop3Transport(
+        Pop3Config.from_live_mapping(pop3_config()),
+        connector=lambda _config: duplicate,
+    )
+    with pytest.raises(MailRemoteShapeError):
+        duplicate_transport.list_messages(mailbox_lease())
+
+    oversized = FakePop3Connection([("uid-large", b"x" * 2048)])
+    oversized_transport = StdlibPop3Transport(
+        Pop3Config.from_live_mapping(pop3_config(maxMessageBytes=1024)),
+        connector=lambda _config: oversized,
+    )
+    with pytest.raises(MailRemoteShapeError):
+        oversized_transport.list_messages(mailbox_lease())
+    assert duplicate.closed is True
+    assert oversized.closed is True
+
+
+def test_pop3_transport_requires_request_scoped_auth() -> None:
+    transport = StdlibPop3Transport(
+        Pop3Config.from_live_mapping(pop3_config()),
+        connector=lambda _config: FakePop3Connection([]),
+    )
+
+    with pytest.raises(ValueError, match="auth material"):
+        transport.list_messages(mailbox_lease(auth_material=""))
+
+
+def mailbox_lease(*, auth_material: str = FIXTURE_MAIL_AUTH) -> MailboxLease:
+    return MailboxLease(
+        resource_id="mailbox-fixture",
+        address_ref=AddressRef(
+            resource_id="mailbox-fixture",
+            address="fixture.user@recipient.invalid",
+            auth_material=auth_material,
+        ),
+    )

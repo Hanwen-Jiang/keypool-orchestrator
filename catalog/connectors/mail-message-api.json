@@ -2,95 +2,150 @@
   "schemaVersion": "v1",
   "connectorId": "mail-message-api",
   "kind": "mail-message",
-  "version": "1.0.0",
-  "implementation": { "type": "http", "endpoint": "https://mail-message.invalid" },
-  "capabilities": ["mail.message.mail-api", "mail.message.snapshot", "mail.message.claim", "mail.message.resend"],
-  "taskTypes": [],
+  "version": "2.0.0",
+  "implementation": {
+    "type": "python",
+    "workerId": "compatibility-python"
+  },
+  "capabilities": [
+    "mail.message.mail-api",
+    "mail.message.snapshot",
+    "mail.message.claim"
+  ],
+  "taskTypes": ["mail.otp.poll"],
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["source", "base_url", "request", "pagination", "poll", "fields", "otp", "snapshot", "claim", "resend", "stale"],
+    "required": ["source", "api"],
     "properties": {
-      "source": { "type": "string", "enum": ["mail-api", "imap", "pop3"], "x-keypool-ui": { "label": "Message source", "help": "Select API, IMAP, or POP message retrieval." } },
-      "base_url": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "Mail API base URL", "help": "Base URL for the selected declarative mail API." } },
-      "auth_ref": { "type": "string", "x-keypool-ui": { "label": "Mail API credential", "help": "Optional secret reference used to authenticate mail requests.", "secret": true, "unsetAllowed": true } },
-      "request": {
-        "type": "object",
-        "required": ["list_path", "detail_path"],
-        "properties": {
-          "list_path": { "type": "string", "x-keypool-ui": { "label": "Message list path", "help": "Path or template used to list messages." } },
-          "detail_path": { "type": "string", "x-keypool-ui": { "label": "Message detail path", "help": "Path or template used to retrieve one message." } }
+      "source": {
+        "type": "string",
+        "const": "mail-api",
+        "x-keypool-ui": {
+          "label": "Message source",
+          "help": "Use the declarative mail API transport."
         }
       },
-      "pagination": {
-        "type": "object",
-        "required": ["cursor_request_field", "next_cursor_path"],
-        "properties": {
-          "cursor_request_field": { "type": "string", "x-keypool-ui": { "label": "Cursor request field", "help": "Request field carrying the next-page cursor." } },
-          "next_cursor_path": { "type": "string", "x-keypool-ui": { "label": "Next cursor path", "help": "Response path carrying the next-page cursor." } }
+      "auth_ref": {
+        "type": "string",
+        "x-keypool-ui": {
+          "label": "Mail API credential",
+          "help": "Optional request-scoped API authentication secret reference.",
+          "secret": true,
+          "unsetAllowed": true
         }
       },
-      "poll": {
+      "api": {
         "type": "object",
-        "required": ["interval_ms", "timeout_ms"],
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "url",
+          "allow_insecure_http",
+          "headers",
+          "request_body",
+          "items_path",
+          "next_cursor_path",
+          "cursor_request_field",
+          "timeout_ms",
+          "poll_interval_ms",
+          "max_pages",
+          "max_response_bytes",
+          "max_messages",
+          "success_status_codes",
+          "fields"
+        ],
         "properties": {
-          "interval_ms": { "type": "integer", "minimum": 100, "x-keypool-ui": { "label": "Polling interval", "help": "Mailbox polling interval in milliseconds." } },
-          "timeout_ms": { "type": "integer", "minimum": 100, "x-keypool-ui": { "label": "Polling timeout", "help": "Mailbox polling deadline in milliseconds." } }
-        }
-      },
-      "fields": {
-        "type": "object",
-        "required": ["message_id", "sender", "subject", "body_text", "body_html", "received_at"],
-        "properties": {
-          "message_id": { "type": "string", "x-keypool-ui": { "label": "Message ID field", "help": "Response path for the stable message identity." } },
-          "sender": { "type": "string", "x-keypool-ui": { "label": "Sender field", "help": "Response path for the sender identity." } },
-          "subject": { "type": "string", "x-keypool-ui": { "label": "Subject field", "help": "Response path for the message subject." } },
-          "body_text": { "type": "string", "x-keypool-ui": { "label": "Text body field", "help": "Response path for the plain-text message body." } },
-          "body_html": { "type": "string", "x-keypool-ui": { "label": "HTML body field", "help": "Response path for the HTML message body." } },
-          "received_at": { "type": "string", "x-keypool-ui": { "label": "Received-time field", "help": "Response path for the message receive time." } }
-        }
-      },
-      "otp": {
-        "type": "object",
-        "required": ["pattern"],
-        "properties": {
-          "pattern": { "type": "string", "x-keypool-ui": { "label": "OTP pattern", "help": "Validated extraction pattern for the one-time code." } }
-        }
-      },
-      "snapshot": {
-        "type": "object",
-        "required": ["enabled"],
-        "properties": {
-          "enabled": { "type": "boolean", "x-keypool-ui": { "label": "Mailbox snapshot", "help": "Capture message IDs before requesting a new OTP." } }
-        }
-      },
-      "claim": {
-        "type": "object",
-        "required": ["enabled", "ttl_seconds"],
-        "properties": {
-          "enabled": { "type": "boolean", "x-keypool-ui": { "label": "Message claiming", "help": "Claim correlated messages to prevent concurrent OTP reuse." } },
-          "ttl_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Claim TTL", "help": "Claim lifetime in seconds." } }
-        }
-      },
-      "resend": {
-        "type": "object",
-        "required": ["enabled", "after_seconds", "max_attempts"],
-        "properties": {
-          "enabled": { "type": "boolean", "x-keypool-ui": { "label": "OTP resend", "help": "Allow bounded resend after the first polling window." } },
-          "after_seconds": { "type": "integer", "minimum": 1, "x-keypool-ui": { "label": "Resend delay", "help": "Seconds before a resend is allowed." } },
-          "max_attempts": { "type": "integer", "minimum": 0, "x-keypool-ui": { "label": "Resend attempts", "help": "Maximum bounded resend attempts." } }
-        }
-      },
-      "stale": {
-        "type": "object",
-        "required": ["min_received_at", "reject_reused_message_ids"],
-        "properties": {
-          "min_received_at": { "type": "string", "x-keypool-ui": { "label": "Minimum receive time", "help": "Reject messages older than the OTP request boundary." } },
-          "reject_reused_message_ids": { "type": "boolean", "x-keypool-ui": { "label": "Reject reused messages", "help": "Prevent a previously consumed message ID from supplying another OTP." } }
+          "method": {
+            "type": "string",
+            "enum": ["GET", "POST"],
+            "x-keypool-ui": {"label": "Request method", "help": "Exact list request method."}
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "x-keypool-ui": {"label": "Request URL", "help": "Absolute message-list endpoint."}
+          },
+          "allow_insecure_http": {
+            "type": "boolean",
+            "x-keypool-ui": {"label": "Allow HTTP", "help": "Explicitly permit a non-TLS endpoint."}
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "x-keypool-ui": {"label": "Request headers", "help": "Header templates using only {address} or {auth}."}
+          },
+          "request_body": {
+            "type": "object",
+            "x-keypool-ui": {"label": "Request body", "help": "JSON template using only {address} or {auth}."}
+          },
+          "items_path": {
+            "type": "string",
+            "x-keypool-ui": {"label": "Items path", "help": "Response path containing message objects."}
+          },
+          "next_cursor_path": {
+            "type": "string",
+            "x-keypool-ui": {"label": "Next cursor path", "help": "Response path containing the next cursor; empty disables pagination."}
+          },
+          "cursor_request_field": {
+            "type": "string",
+            "x-keypool-ui": {"label": "Cursor request field", "help": "Request body path carrying the cursor; empty disables pagination."}
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 60000,
+            "x-keypool-ui": {"label": "Request timeout", "help": "Per-request timeout in milliseconds."}
+          },
+          "poll_interval_ms": {
+            "type": "integer",
+            "minimum": 25,
+            "maximum": 60000,
+            "x-keypool-ui": {"label": "Polling interval", "help": "Delay between bounded mailbox polls."}
+          },
+          "max_pages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "x-keypool-ui": {"label": "Maximum pages", "help": "Maximum pages read per poll."}
+          },
+          "max_response_bytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 4194304,
+            "x-keypool-ui": {"label": "Maximum response bytes", "help": "Hard response body limit."}
+          },
+          "max_messages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "x-keypool-ui": {"label": "Maximum messages", "help": "Hard message count per poll."}
+          },
+          "success_status_codes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {"type": "integer", "minimum": 200, "maximum": 299},
+            "x-keypool-ui": {"label": "Success status codes", "help": "Exact accepted 2xx HTTP statuses."}
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["message_id", "sender", "subject", "body_text", "body_html", "received_at"],
+            "properties": {
+              "message_id": {"type": "string", "x-keypool-ui": {"label": "Message ID path", "help": "Stable message identity path."}},
+              "sender": {"type": "string", "x-keypool-ui": {"label": "Sender path", "help": "Sender field path."}},
+              "subject": {"type": "string", "x-keypool-ui": {"label": "Subject path", "help": "Subject field path."}},
+              "body_text": {"type": "string", "x-keypool-ui": {"label": "Text body path", "help": "Plain-text body field path."}},
+              "body_html": {"type": "string", "x-keypool-ui": {"label": "HTML body path", "help": "HTML body field path."}},
+              "received_at": {"type": "string", "x-keypool-ui": {"label": "Received time path", "help": "Received timestamp field path."}}
+            }
+          }
         }
       }
     }
   },
   "secretFields": ["/auth_ref"],
-  "healthCheck": { "taskType": "mail.message.health", "timeoutMs": 5000 }
+  "healthCheck": {"taskType": "mail.message.health", "timeoutMs": 5000}
 }

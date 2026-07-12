@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -812,6 +813,7 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 	dataDirectory := filepath.Join(root, "data")
 	executePoolctl(t, dataDirectory, "init", "--non-interactive", "--fixture")
 	jobIDs := make([]string, 0, 3)
+	profilesByJob := make(map[string]string, 3)
 	for _, profileName := range []string{"fixture-github-production", "fixture-github", "fixture-mail"} {
 		output := executePoolctl(t, dataDirectory, "run", "--profile", profileName)
 		var result struct {
@@ -821,6 +823,7 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 			t.Fatalf("decode fixture run %s: id=%q error=%v output=%s", profileName, result.ID, err, output)
 		}
 		jobIDs = append(jobIDs, result.ID)
+		profilesByJob[result.ID] = profileName
 	}
 	databasePath := filepath.Join(dataDirectory, "keypool.db")
 	databaseHandle, err := database.Open(context.Background(), databasePath, database.Options{})
@@ -845,6 +848,7 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 	}()
 	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{})
 	deadline := time.Now().Add(10 * time.Second)
+	states := make(map[string]workflow.State)
 	for {
 		allSucceeded := true
 		for _, jobID := range jobIDs {
@@ -857,6 +861,7 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 			if job.State != workflow.StateSucceeded {
 				allSucceeded = false
 			}
+			states[jobID] = job.State
 		}
 		if allSucceeded {
 			break
@@ -867,9 +872,24 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 		default:
 		}
 		if time.Now().After(deadline) {
+			attempts := make(map[string]string, len(jobIDs))
+			for _, jobID := range jobIDs {
+				attempt, attemptErr := jobService.LatestAttempt(context.Background(), jobID)
+				if attemptErr != nil {
+					attempts[profilesByJob[jobID]] = attemptErr.Error()
+					continue
+				}
+				attempts[profilesByJob[jobID]] = fmt.Sprintf(
+					"state=%s category=%s error=%s",
+					attempt.State, attempt.ErrorCategory, attempt.ErrorJSON,
+				)
+			}
 			cancel()
 			<-done
-			t.Fatalf("fixture bootstrap jobs timed out stderr=%s", stderr.String())
+			t.Fatalf(
+				"fixture bootstrap jobs timed out states=%v attempts=%v stderr=%s",
+				states, attempts, stderr.String(),
+			)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

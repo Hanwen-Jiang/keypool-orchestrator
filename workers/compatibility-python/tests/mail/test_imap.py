@@ -3,7 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from keypool_compat.mail.contracts import AddressRef, MailboxLease
+import pytest
+
+from keypool_compat.mail.contracts import (
+    AddressRef,
+    MailCancelledError,
+    MailRemoteShapeError,
+    MailboxLease,
+)
 from keypool_compat.mail.imap import ImapConfig, StdlibImapTransport
 
 
@@ -45,7 +52,7 @@ def test_stdlib_imap_transport_uses_uid_and_attempt_inputs() -> None:
         }
     )
     transport = StdlibImapTransport(
-        ImapConfig(host="imap.fixture.invalid", port=993, use_ssl=True),
+        ImapConfig.from_live_mapping(imap_config()),
         connector=lambda _config: connection,
     )
     lease = MailboxLease(
@@ -63,3 +70,92 @@ def test_stdlib_imap_transport_uses_uid_and_attempt_inputs() -> None:
     assert connection.login_args == ("fixture.user@recipient.invalid", FIXTURE_MAIL_AUTH)
     assert connection.selected == ("INBOX", True)
     assert connection.logged_out is True
+
+
+def imap_config(**updates: Any) -> dict[str, Any]:
+    value: dict[str, Any] = {
+        "host": "imap.fixture.invalid",
+        "port": 993,
+        "tlsMode": "implicit",
+        "folder": "INBOX",
+        "timeoutMs": 12000,
+        "maxMessages": 100,
+        "maxMessageBytes": 1048576,
+    }
+    value.update(updates)
+    return value
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"host": "https://imap.fixture.invalid"},
+        {"port": 0},
+        {"tlsMode": "starttls"},
+        {"folder": ""},
+        {"timeoutMs": 0},
+        {"maxMessages": 0},
+        {"maxMessageBytes": 100},
+    ],
+)
+def test_imap_live_config_rejects_missing_or_ambiguous_values(updates: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        ImapConfig.from_live_mapping(imap_config(**updates))
+
+
+def test_imap_transport_cancels_between_fetches_and_logs_out() -> None:
+    connection = FakeImapConnection(
+        {
+            b"41": (FIXTURE_ROOT / "alpha-old.eml").read_bytes(),
+            b"42": (FIXTURE_ROOT / "alpha-new.eml").read_bytes(),
+        }
+    )
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 2
+
+    transport = StdlibImapTransport(
+        ImapConfig.from_live_mapping(imap_config()),
+        connector=lambda _config: connection,
+        cancelled=cancelled,
+    )
+
+    with pytest.raises(MailCancelledError):
+        transport.list_messages(mailbox_lease())
+    assert connection.logged_out is True
+
+
+def test_imap_transport_rejects_oversized_messages() -> None:
+    connection = FakeImapConnection({b"41": b"x" * 2048})
+    transport = StdlibImapTransport(
+        ImapConfig.from_live_mapping(imap_config(maxMessageBytes=1024)),
+        connector=lambda _config: connection,
+    )
+
+    with pytest.raises(MailRemoteShapeError):
+        transport.list_messages(mailbox_lease())
+    assert connection.logged_out is True
+
+
+def test_imap_transport_requires_request_scoped_auth() -> None:
+    transport = StdlibImapTransport(
+        ImapConfig.from_live_mapping(imap_config()),
+        connector=lambda _config: FakeImapConnection({}),
+    )
+
+    with pytest.raises(ValueError, match="auth material"):
+        transport.list_messages(mailbox_lease(auth_material=""))
+
+
+def mailbox_lease(*, auth_material: str = FIXTURE_MAIL_AUTH) -> MailboxLease:
+    return MailboxLease(
+        resource_id="mailbox-fixture",
+        address_ref=AddressRef(
+            resource_id="mailbox-fixture",
+            address="fixture.user@recipient.invalid",
+            auth_material=auth_material,
+        ),
+    )

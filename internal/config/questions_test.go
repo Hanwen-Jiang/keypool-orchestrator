@@ -70,29 +70,27 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"mail.address.allowed_domains",
 		"mail.address.retrieval_provider_ids",
 		"mail.message.source",
-		"mail.message.base_url",
 		"mail.message.auth_ref",
-		"mail.message.request.list_path",
-		"mail.message.request.detail_path",
-		"mail.message.pagination.cursor_request_field",
-		"mail.message.pagination.next_cursor_path",
-		"mail.message.poll.interval_ms",
-		"mail.message.poll.timeout_ms",
-		"mail.message.fields.message_id",
-		"mail.message.fields.sender",
-		"mail.message.fields.subject",
-		"mail.message.fields.body_text",
-		"mail.message.fields.body_html",
-		"mail.message.fields.received_at",
-		"mail.message.otp.pattern",
-		"mail.message.snapshot.enabled",
-		"mail.message.claim.enabled",
-		"mail.message.claim.ttl_seconds",
-		"mail.message.resend.enabled",
-		"mail.message.resend.after_seconds",
-		"mail.message.resend.max_attempts",
-		"mail.message.stale.min_received_at",
-		"mail.message.stale.reject_reused_message_ids",
+		"mail.message.api.method",
+		"mail.message.api.url",
+		"mail.message.api.allow_insecure_http",
+		"mail.message.api.headers",
+		"mail.message.api.request_body",
+		"mail.message.api.items_path",
+		"mail.message.api.next_cursor_path",
+		"mail.message.api.cursor_request_field",
+		"mail.message.api.timeout_ms",
+		"mail.message.api.poll_interval_ms",
+		"mail.message.api.max_pages",
+		"mail.message.api.max_response_bytes",
+		"mail.message.api.max_messages",
+		"mail.message.api.success_status_codes",
+		"mail.message.api.fields.message_id",
+		"mail.message.api.fields.sender",
+		"mail.message.api.fields.subject",
+		"mail.message.api.fields.body_text",
+		"mail.message.api.fields.body_html",
+		"mail.message.api.fields.received_at",
 		"proxy.lease_endpoint",
 		"proxy.release_endpoint",
 		"proxy.tags",
@@ -249,6 +247,65 @@ func TestConnectorSecretFieldsSupportExistingCamelCaseSchema(t *testing.T) {
 		}
 	}
 	t.Fatalf("camelCase secret question was not generated: %#v", questions)
+}
+
+func TestMailTransportCatalogsExposeDisjointExplicitFields(t *testing.T) {
+	tests := []struct {
+		file   string
+		prefix string
+		want   []string
+		other  string
+	}{
+		{
+			file: "mail-message-imap.json", prefix: "mail.imap",
+			want: []string{
+				"mail.imap.auth_ref", "mail.imap.imap.host", "mail.imap.imap.port",
+				"mail.imap.imap.tls_mode", "mail.imap.imap.folder",
+				"mail.imap.imap.timeout_ms", "mail.imap.imap.max_messages",
+				"mail.imap.imap.max_message_bytes",
+			},
+			other: "mail.imap.pop3.host",
+		},
+		{
+			file: "mail-message-pop3.json", prefix: "mail.pop3",
+			want: []string{
+				"mail.pop3.auth_ref", "mail.pop3.pop3.host", "mail.pop3.pop3.port",
+				"mail.pop3.pop3.tls_mode", "mail.pop3.pop3.timeout_ms",
+				"mail.pop3.pop3.max_messages", "mail.pop3.pop3.max_message_bytes",
+			},
+			other: "mail.pop3.imap.folder",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.file, func(t *testing.T) {
+			contribution, err := ContributionFromConnector(
+				test.prefix,
+				readCatalogDocument(t, "connectors", test.file),
+			)
+			if err != nil {
+				t.Fatalf("load mail transport contribution: %v", err)
+			}
+			questions, err := GenerateQuestions([]Contribution{contribution})
+			if err != nil {
+				t.Fatalf("generate mail transport questions: %v", err)
+			}
+			byID := make(map[string]Question, len(questions))
+			for _, question := range questions {
+				byID[question.ID] = question
+			}
+			for _, id := range test.want {
+				if _, exists := byID[id]; !exists {
+					t.Errorf("missing mail transport question %q", id)
+				}
+			}
+			if _, exists := byID[test.other]; exists {
+				t.Errorf("mail transport exposed foreign question %q", test.other)
+			}
+			if question := byID[test.prefix+".auth_ref"]; !question.Secret || !question.Required {
+				t.Errorf("mail transport auth metadata=%#v", question)
+			}
+		})
+	}
 }
 
 func TestSiteOptionDiscoveryForcesCredentialReferenceQuestionsSecret(t *testing.T) {

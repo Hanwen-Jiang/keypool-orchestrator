@@ -9,8 +9,9 @@ from typing import Any, TextIO
 
 from .challenges.task import execute_challenge
 from .mail.task import execute_mail_otp
-from .manifest import PROTOCOL, manifest
+from .manifest import PROTOCOL, health_details, manifest
 from .protocol import LineCodec, Redactor
+from .runtime.readiness import CompatibilityReadiness, evaluate_live_readiness
 from .sites.task import execute_family, execute_inspection
 
 
@@ -29,9 +30,18 @@ class Attempt:
 
 
 class WorkerServer:
-    def __init__(self, input_stream: TextIO, output_stream: TextIO, error_stream: TextIO) -> None:
+    def __init__(
+        self,
+        input_stream: TextIO,
+        output_stream: TextIO,
+        error_stream: TextIO,
+        *,
+        readiness: CompatibilityReadiness | None = None,
+    ) -> None:
         self._codec = LineCodec(input_stream, output_stream)
         self._error = error_stream
+        self._readiness = readiness or evaluate_live_readiness()
+        self._manifest = manifest(self._readiness)
         self._initialized = False
         self._active: dict[str, Attempt] = {}
         self._lock = threading.Lock()
@@ -63,16 +73,15 @@ class WorkerServer:
                 {
                     "status": "healthy",
                     "checkedAt": utc_now(),
-                    "details": {"mode": "fixture"},
+                    "details": health_details(self._readiness),
                 },
             )
         elif method == "capabilities":
-            current = manifest()
             self._reply(
                 message["id"],
                 {
-                    "capabilities": current["capabilities"],
-                    "taskSchemas": current["taskSchemas"],
+                    "capabilities": self._manifest["capabilities"],
+                    "taskSchemas": self._manifest["taskSchemas"],
                 },
             )
         elif method == "execute":
@@ -89,7 +98,7 @@ class WorkerServer:
             self._rpc_error(message["id"], -32001, "incompatible protocol")
             return
         self._initialized = True
-        self._reply(message["id"], {"protocolVersion": PROTOCOL, "manifest": manifest()})
+        self._reply(message["id"], {"protocolVersion": PROTOCOL, "manifest": self._manifest})
 
     def _accept(self, message: dict[str, Any]) -> None:
         request = message.get("params")
@@ -99,6 +108,11 @@ class WorkerServer:
         assert isinstance(request, dict)
         if request["taskType"] != "hello.echo" and request["taskType"] not in TASK_HANDLERS:
             self._rpc_error(message["id"], -32004, "unsupported task type")
+            return
+        mode_error = validate_request_mode(request, self._manifest)
+        if mode_error is not None:
+            code, summary = mode_error
+            self._rpc_error(message["id"], code, summary)
             return
         attempt_id = request["attemptId"]
         with self._lock:
@@ -157,7 +171,7 @@ class WorkerServer:
                 "stage": f"{request['taskType']}.running",
                 "timestamp": utc_now(),
                 "severity": "info",
-                "message": "fixture task started",
+                "message": f"{request['config']['mode']} task started",
                 "artifacts": [],
             },
         )
@@ -191,7 +205,7 @@ class WorkerServer:
                 "stage": "hello.running",
                 "timestamp": utc_now(),
                 "severity": "info",
-                "message": "fixture task started",
+                "message": f"{request['config']['mode']} task started",
                 "artifacts": [],
             },
         )
@@ -279,9 +293,35 @@ def valid_job_request(request: Any) -> bool:
         and isinstance(request.get("runDirectory"), str)
         and request["runDirectory"]
         and isinstance(request.get("config"), dict)
+        and request["config"].get("mode") in {"fixture", "live"}
         and isinstance(request.get("transientSecrets"), dict)
         and isinstance(request.get("leases"), list)
     )
+
+
+def validate_request_mode(
+    request: dict[str, Any],
+    worker_manifest: dict[str, Any],
+) -> tuple[int, str] | None:
+    mode = request["config"]["mode"]
+    capability = next(
+        (
+            item
+            for item in worker_manifest["capabilities"]
+            if item.get("name") == request["taskType"]
+        ),
+        None,
+    )
+    if not isinstance(capability, dict) or mode not in capability.get("modes", []):
+        return -32004, "unsupported task mode"
+    if mode == "live":
+        if request["taskType"] != "mail.otp.poll":
+            return -32004, "unsupported task mode"
+        if "fixture" in request["config"]:
+            return -32005, "live task contains fixture-only configuration"
+    elif any(field in request["config"] for field in ("api", "imap", "pop3")):
+        return -32005, "fixture task contains live-only configuration"
+    return None
 
 
 def valid_task_result(result: Any, request: dict[str, Any]) -> bool:

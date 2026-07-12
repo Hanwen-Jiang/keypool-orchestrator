@@ -1,11 +1,19 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from copy import deepcopy
+import json
 from typing import Any
 
 import pytest
 
-from keypool_compat.mail.api import ApiMailProvider, ApiMapping, CurlCffiTransport
+from keypool_compat.mail.api import (
+    ApiMailProvider,
+    ApiMapping,
+    CurlCffiTransport,
+    MailRemoteShapeError,
+    MailTransportError,
+)
 from keypool_compat.mail.contracts import (
     AddressRef,
     MailCancelledError,
@@ -80,17 +88,53 @@ class MutableTransport:
 
 
 class FakeResponse:
-    def json(self) -> dict[str, Any]:
-        return {"success": True, "data": {"messages": []}}
+    def __init__(self, payload: Any, *, status_code: int = 200) -> None:
+        self.status_code = status_code
+        self.content = json.dumps(payload).encode()
 
 
 class FakeCurlSession:
-    def __init__(self) -> None:
+    def __init__(self, response: FakeResponse | None = None) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.response = response or FakeResponse(
+            {"success": True, "data": {"messages": []}}
+        )
 
     def request(self, **request: Any) -> FakeResponse:
         self.requests.append(request)
-        return FakeResponse()
+        return self.response
+
+
+def live_mapping(**updates: Any) -> dict[str, Any]:
+    value: dict[str, Any] = {
+        "method": "POST",
+        "url": "https://mail-api.invalid/messages",
+        "allowInsecureHTTP": False,
+        "headers": {
+            "Accept": "application/json",
+            "X-Fixture-Auth": "Token {auth}",
+        },
+        "requestBody": {"recipient": "{address}"},
+        "itemsPath": "data.messages",
+        "nextCursorPath": "data.next_cursor",
+        "cursorRequestField": "cursor",
+        "timeoutMs": 12000,
+        "pollIntervalMs": 500,
+        "maxPages": 3,
+        "maxResponseBytes": 65536,
+        "maxMessages": 50,
+        "successStatusCodes": [200],
+        "fields": {
+            "messageId": "id",
+            "sender": "from",
+            "subject": "subject",
+            "textBody": "text",
+            "htmlBody": "html",
+            "receivedAt": "received_at",
+        },
+    }
+    value.update(updates)
+    return value
 
 
 def api_message(message_id: str, value: str) -> dict[str, str]:
@@ -147,6 +191,8 @@ def test_curl_cffi_transport_is_lazy_and_forwards_declarative_request() -> None:
         headers={"Accept": "application/json"},
         json={"address": "fixture.user@recipient.invalid"},
         timeout=12.0,
+        max_response_bytes=65536,
+        success_status_codes=(200,),
     )
 
     assert response["success"] is True
@@ -157,9 +203,135 @@ def test_curl_cffi_transport_is_lazy_and_forwards_declarative_request() -> None:
             "headers": {"Accept": "application/json"},
             "json": {"address": "fixture.user@recipient.invalid"},
             "timeout": 12.0,
+            "allow_redirects": False,
             "impersonate": "chrome131",
         }
     ]
+
+
+def test_live_mapping_renders_only_declared_address_and_auth_placeholders() -> None:
+    transport = PaginatedTransport()
+    mapping = ApiMapping.from_live_mapping(live_mapping())
+    provider = ApiMailProvider(transport, mapping)
+    lease = provider.acquire(
+        AddressRef(
+            resource_id="mailbox-fixture",
+            address="fixture.user@recipient.invalid",
+            auth_material="FIXTURE_API_AUTH",
+        )
+    )
+
+    snapshot = provider.snapshot(lease, context())
+
+    assert snapshot.message_ids == frozenset({"message-one", "message-two"})
+    assert transport.requests[0]["headers"] == {
+        "Accept": "application/json",
+        "X-Fixture-Auth": "Token FIXTURE_API_AUTH",
+    }
+    assert transport.requests[0]["json"]["recipient"] == "fixture.user@recipient.invalid"
+    assert transport.requests[0]["timeout"] == 12.0
+    assert transport.requests[0]["max_response_bytes"] == 65536
+    assert transport.requests[0]["success_status_codes"] == (200,)
+
+
+@pytest.mark.parametrize(
+    ("update", "field"),
+    [
+        ({"url": "/relative/messages"}, "url"),
+        ({"url": "https://name@mail-api.invalid/messages"}, "url"),
+        ({"headers": {"Authorization": "Bearer {token}"}}, "headers"),
+        ({"maxPages": 0}, "maxPages"),
+        ({"successStatusCodes": [200, 302]}, "successStatusCodes"),
+    ],
+)
+def test_live_mapping_rejects_ambiguous_or_unsafe_configuration(
+    update: dict[str, Any], field: str
+) -> None:
+    value = live_mapping()
+    value.update(update)
+
+    with pytest.raises(ValueError, match=field):
+        ApiMapping.from_live_mapping(value)
+
+
+def test_api_provider_enforces_page_message_and_cancellation_bounds() -> None:
+    page_bound = ApiMailProvider(
+        PaginatedTransport(),
+        ApiMapping.from_live_mapping(live_mapping(maxPages=1)),
+    )
+    with pytest.raises(MailRemoteShapeError):
+        page_bound.snapshot(
+            page_bound.acquire(
+                AddressRef(
+                    resource_id="mailbox-fixture",
+                    address="fixture.user@recipient.invalid",
+                    auth_material="FIXTURE_API_AUTH",
+                )
+            ),
+            context(),
+        )
+
+    checks = 0
+
+    def cancelled() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > 1
+
+    cancel_provider = ApiMailProvider(
+        PaginatedTransport(),
+        ApiMapping.from_live_mapping(live_mapping()),
+        cancelled=cancelled,
+    )
+    with pytest.raises(MailCancelledError):
+        cancel_provider.snapshot(
+            cancel_provider.acquire(
+                AddressRef(
+                    resource_id="mailbox-fixture",
+                    address="fixture.user@recipient.invalid",
+                    auth_material="FIXTURE_API_AUTH",
+                )
+            ),
+            context(),
+        )
+
+
+def test_curl_transport_rejects_status_redirect_and_oversized_body() -> None:
+    redirect = CurlCffiTransport(
+        session=FakeCurlSession(FakeResponse({}, status_code=302))
+    )
+    with pytest.raises(MailTransportError):
+        redirect.request(
+            method="GET",
+            url="https://mail-api.invalid/messages",
+            headers={},
+            json={},
+            timeout=1.0,
+            max_response_bytes=64,
+            success_status_codes=(200,),
+        )
+
+    oversized_response = FakeResponse({"data": "x" * 128})
+    oversized = CurlCffiTransport(session=FakeCurlSession(oversized_response))
+    with pytest.raises(MailRemoteShapeError):
+        oversized.request(
+            method="GET",
+            url="https://mail-api.invalid/messages",
+            headers={},
+            json={},
+            timeout=1.0,
+            max_response_bytes=32,
+            success_status_codes=(200,),
+        )
+
+
+def test_live_mapping_input_is_not_mutated() -> None:
+    value = live_mapping()
+    original = deepcopy(value)
+
+    ApiMapping.from_live_mapping(value)
+
+    assert value == original
 
 
 def test_poll_resends_once_then_returns_new_message() -> None:
