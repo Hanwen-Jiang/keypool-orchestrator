@@ -69,7 +69,7 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"mail.address.request_method",
 		"mail.address.response_address_path",
 		"mail.address.allowed_domains",
-		"mail.address.retrieval_provider_ids",
+		"mail.address.retrieval_providers",
 		"mail.message.source",
 		"mail.message.auth_ref",
 		"mail.message.api.method",

@@ -94,6 +94,106 @@ func TestProfileCreateRunsInstalledCapabilityWizardBeforePersisting(t *testing.T
 	}
 }
 
+func TestMailAddressRetrievalProvidersCoverEveryAllowedDomain(t *testing.T) {
+	valid := map[string]any{
+		"connectors": map[string]any{
+			"mail-address": "mail-address-allocation-api",
+			"mail-message": "mail-message-api",
+		},
+		"mail": map[string]any{"address": map[string]any{
+			"allowed_domains": []any{"example.invalid", "second.invalid"},
+			"retrieval_providers": map[string]any{
+				"example.invalid": "mail-message-api", "second.invalid": "mail-message-api",
+			},
+		}},
+	}
+	if err := validateMailAddressRetrievalBindings(valid); err != nil {
+		t.Fatalf("valid mail retrieval bindings rejected: %v", err)
+	}
+	legacy := map[string]any{
+		"connectors": map[string]any{"mail-address": "mail-address-custom"},
+		"mail": map[string]any{"address": map[string]any{
+			"endpoint": "https://mail.invalid", "allowed_domains": []any{"custom.invalid"},
+		}},
+	}
+	if err := validateMailAddressRetrievalBindings(legacy); err != nil {
+		t.Fatalf("custom connector without built-in domain bindings rejected: %v", err)
+	}
+
+	tests := []struct {
+		name      string
+		configure func(map[string]any)
+	}{
+		{
+			name: "missing bindings", configure: func(values map[string]any) {
+				address := values["mail"].(map[string]any)["address"].(map[string]any)
+				delete(address, "allowed_domains")
+				delete(address, "retrieval_providers")
+			},
+		},
+		{
+			name: "missing domain", configure: func(values map[string]any) {
+				providers := mailAddressTestMap(values, "retrieval_providers")
+				delete(providers, "second.invalid")
+			},
+		},
+		{
+			name: "unknown domain", configure: func(values map[string]any) {
+				mailAddressTestMap(values, "retrieval_providers")["unknown.invalid"] = "mail-message-api"
+			},
+		},
+		{
+			name: "wrong connector", configure: func(values map[string]any) {
+				mailAddressTestMap(values, "retrieval_providers")["example.invalid"] = "mail-message-imap"
+			},
+		},
+		{
+			name: "missing selected connector", configure: func(values map[string]any) {
+				delete(values["connectors"].(map[string]any), "mail-message")
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			values, err := keyconfig.CloneValues(valid)
+			if err != nil {
+				t.Fatalf("clone valid mail bindings: %v", err)
+			}
+			test.configure(values)
+			if err := validateMailAddressRetrievalBindings(values); err == nil {
+				t.Fatal("invalid mail retrieval bindings accepted")
+			}
+		})
+	}
+
+	planner := &databaseProfilePlanner{}
+	if err := planner.Validate(context.Background(), valid); err != nil {
+		t.Fatalf("profile planner rejected complete mail retrieval bindings: %v", err)
+	}
+	invalid, err := keyconfig.CloneValues(valid)
+	if err != nil {
+		t.Fatalf("clone planner validation input: %v", err)
+	}
+	delete(mailAddressTestMap(invalid, "retrieval_providers"), "second.invalid")
+	if err := planner.Validate(context.Background(), invalid); err == nil {
+		t.Fatal("profile planner accepted incomplete mail retrieval bindings")
+	}
+	catchAll, err := keyconfig.CloneValues(valid)
+	if err != nil {
+		t.Fatalf("clone catch-all validation input: %v", err)
+	}
+	address := catchAll["mail"].(map[string]any)["address"].(map[string]any)
+	address["source"] = "catch-all-domain"
+	address["domain"] = "uncovered.invalid"
+	if err := planner.Validate(context.Background(), catchAll); err == nil {
+		t.Fatal("profile planner accepted an uncovered catch-all domain")
+	}
+}
+
+func mailAddressTestMap(values map[string]any, field string) map[string]any {
+	return values["mail"].(map[string]any)["address"].(map[string]any)[field].(map[string]any)
+}
+
 func TestProfileWizardInstallsConfirmedManualScheduleIdempotently(t *testing.T) {
 	dataDirectory := filepath.Join(t.TempDir(), "keypool")
 	executeCLI(t, dataDirectory, "init")
@@ -146,6 +246,23 @@ func TestProfileWizardInstallsConfirmedManualScheduleIdempotently(t *testing.T) 
 	}
 	if count != 1 {
 		t.Fatalf("guided manual schedule count=%d want 1", count)
+	}
+	run := executeCLI(t, dataDirectory, "run", "--profile", "guided-scheduled")
+	var created runResult
+	if err := json.Unmarshal(run.stdout, &created); err != nil {
+		t.Fatalf("decode guided profile run: %v output=%s", err, run.stdout)
+	}
+	if created.JobType != "site.register" || created.Protocol != "mail-register" {
+		t.Fatalf("guided profile run=%#v", created)
+	}
+	var resolvedConfig string
+	if err := databaseHandle.QueryRow(
+		"SELECT resolved_config_json FROM jobs WHERE id = ?", created.ID,
+	).Scan(&resolvedConfig); err != nil {
+		t.Fatalf("load guided run snapshot: %v", err)
+	}
+	if !strings.Contains(resolvedConfig, `"targetId":"site-guided"`) {
+		t.Fatalf("guided run did not infer its sole site target: %s", resolvedConfig)
 	}
 }
 
@@ -254,6 +371,34 @@ func TestGuidedGitHubProfileInstallsIndependentStockSchedule(t *testing.T) {
 		if _, exists := browser[field]; exists {
 			t.Fatalf("optional GitHub browser field %q was persisted: %#v", field, browser)
 		}
+	}
+	run := executeCLI(t, dataDirectory, "run", "--profile", "guided-github-stock")
+	var created runResult
+	if err := json.Unmarshal(run.stdout, &created); err != nil {
+		t.Fatalf("decode guided GitHub run: %v output=%s", err, run.stdout)
+	}
+	if created.JobType != "site.oauth.consume" || created.Protocol != "gh-session" {
+		t.Fatalf("guided GitHub default run selected stock production: %#v", created)
+	}
+}
+
+func TestResolveRunDefaultsRequiresTargetForMultipleGuidedSites(t *testing.T) {
+	config := map[string]any{
+		"protocol": "mail-register",
+		"triggers": map[string]any{"mode": "immediate"},
+		"sites":    map[string]any{"selected": []any{"site-a", "site-b"}},
+	}
+	if _, _, err := resolveRunDefaults("profile-multiple-sites", config, "", ""); err == nil {
+		t.Fatal("multiple-site guided run inferred an arbitrary target")
+	}
+	target, jobType, err := resolveRunDefaults(
+		"profile-multiple-sites", config, "site-b", "",
+	)
+	if err != nil {
+		t.Fatalf("infer guided job type from explicit target: %v", err)
+	}
+	if target != "site-b" || jobType != "site.register" {
+		t.Fatalf("guided explicit target defaults=%q/%q", target, jobType)
 	}
 }
 

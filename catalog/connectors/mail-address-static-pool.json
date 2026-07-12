@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "mail-address-static-pool",
+  "kind": "mail-address",
+  "version": "1.0.0",
+  "implementation": { "type": "go" },
+  "capabilities": ["mail.address.static-pool"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["source", "pool_ref", "allowed_domains", "retrieval_providers"],
+    "properties": {
+      "source": { "type": "string", "enum": ["static-pool"], "x-keypool-ui": { "label": "Address source", "help": "Use identities from an owner-managed static pool." } },
+      "pool_ref": { "type": "string", "minLength": 1, "x-keypool-ui": { "label": "Static pool reference", "help": "Secret reference to the owner-managed identity pool; pool contents are never persisted in the profile.", "secret": true } },
+      "allowed_domains": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "format": "hostname" }, "x-keypool-ui": { "label": "Allowed domains", "help": "GitHub-allowed email domains supplied by this pool." } },
+      "retrieval_providers": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._:-]{0,127}$" }, "x-keypool-ui": { "label": "Domain retrieval providers", "help": "Map every allowed domain to the selected mail-message connector ID." } }
+    }
+  },
+  "secretFields": ["/pool_ref"],
+  "healthCheck": { "taskType": "mail.address.health", "timeoutMs": 5000 }
+}

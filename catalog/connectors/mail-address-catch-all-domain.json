@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "mail-address-catch-all-domain",
+  "kind": "mail-address",
+  "version": "1.0.0",
+  "implementation": { "type": "go" },
+  "capabilities": ["mail.address.catch-all-domain"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["source", "domain", "local_part_template", "allowed_domains", "retrieval_providers"],
+    "properties": {
+      "source": { "type": "string", "enum": ["catch-all-domain"], "x-keypool-ui": { "label": "Address source", "help": "Generate unique identities under one catch-all domain." } },
+      "domain": { "type": "string", "format": "hostname", "x-keypool-ui": { "label": "Catch-all domain", "help": "Domain whose messages are delivered to the selected retrieval provider." } },
+      "local_part_template": { "type": "string", "pattern": "^[A-Za-z0-9._-]*\\{random\\}[A-Za-z0-9._-]*$", "x-keypool-ui": { "label": "Local-part template", "help": "Address local-part template containing exactly the random identity placeholder." } },
+      "allowed_domains": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "format": "hostname" }, "x-keypool-ui": { "label": "Allowed domains", "help": "GitHub-allowed email domains; this list must include the catch-all domain." } },
+      "retrieval_providers": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._:-]{0,127}$" }, "x-keypool-ui": { "label": "Domain retrieval providers", "help": "Map every allowed domain to the selected mail-message connector ID." } }
+    }
+  },
+  "secretFields": [],
+  "healthCheck": { "taskType": "mail.address.health", "timeoutMs": 5000 }
+}

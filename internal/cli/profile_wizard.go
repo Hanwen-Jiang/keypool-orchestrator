@@ -289,7 +289,74 @@ func (planner *databaseProfilePlanner) Validate(_ context.Context, values map[st
 	if err := profiles.ValidatePersistentConfig(values); err != nil {
 		return err
 	}
+	if err := validateMailAddressRetrievalBindings(values); err != nil {
+		return err
+	}
 	return keyconfig.ValidateContributionValues(planner.validation, values)
+}
+
+func validateMailAddressRetrievalBindings(values map[string]any) error {
+	addressConnectorValue, hasAddressConnector := keyconfig.Lookup(values, "connectors.mail-address")
+	addressConnector, addressConnectorOK := addressConnectorValue.(string)
+	if !hasAddressConnector || !addressConnectorOK {
+		return nil
+	}
+	switch addressConnector {
+	case "mail-address-static-pool", "mail-address-catch-all-domain", "mail-address-allocation-api":
+	default:
+		return nil
+	}
+	allowedValue, hasAllowed := keyconfig.Lookup(values, "mail.address.allowed_domains")
+	providersValue, hasProviders := keyconfig.Lookup(values, "mail.address.retrieval_providers")
+	if !hasAllowed || !hasProviders {
+		return fmt.Errorf("mail address domain retrieval bindings are incomplete")
+	}
+	selectedValue, hasSelected := keyconfig.Lookup(values, "connectors.mail-message")
+	selected, selectedOK := selectedValue.(string)
+	if !hasSelected || !selectedOK || selected == "" {
+		return fmt.Errorf("mail address retrieval bindings require a selected mail-message connector")
+	}
+	allowedRaw, allowedOK := allowedValue.([]any)
+	providers, providersOK := providersValue.(map[string]any)
+	if !allowedOK || len(allowedRaw) == 0 || !providersOK || len(providers) == 0 {
+		return fmt.Errorf("mail address domain retrieval bindings are invalid")
+	}
+	allowed := make(map[string]struct{}, len(allowedRaw))
+	for _, raw := range allowedRaw {
+		domain, ok := raw.(string)
+		if !ok || domain == "" {
+			return fmt.Errorf("mail address allowed domains are invalid")
+		}
+		if _, duplicate := allowed[domain]; duplicate {
+			return fmt.Errorf("mail address allowed domains are duplicated")
+		}
+		allowed[domain] = struct{}{}
+		provider, exists := providers[domain]
+		providerID, providerOK := provider.(string)
+		if !exists || !providerOK || providerID != selected {
+			return fmt.Errorf("mail address domain has no matching retrieval provider")
+		}
+	}
+	if len(providers) != len(allowed) {
+		return fmt.Errorf("mail address retrieval providers contain an unknown domain")
+	}
+	for domain := range providers {
+		if _, exists := allowed[domain]; !exists {
+			return fmt.Errorf("mail address retrieval providers contain an unknown domain")
+		}
+	}
+	if sourceValue, exists := keyconfig.Lookup(values, "mail.address.source"); exists &&
+		sourceValue == "catch-all-domain" {
+		domainValue, domainExists := keyconfig.Lookup(values, "mail.address.domain")
+		domain, domainOK := domainValue.(string)
+		if !domainExists || !domainOK {
+			return fmt.Errorf("catch-all mail address domain is invalid")
+		}
+		if _, covered := allowed[domain]; !covered {
+			return fmt.Errorf("catch-all mail address domain has no retrieval binding")
+		}
+	}
+	return nil
 }
 
 func selectionQuestion(id, label, source string, optional bool) keyconfig.Question {

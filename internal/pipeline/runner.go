@@ -57,6 +57,8 @@ type Runner struct {
 	proxyManager        *proxyruntime.Manager
 }
 
+var errExecutionConfigMissing = errors.New("pipeline execution configuration is missing")
+
 func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 	if databaseHandle == nil || options.Supervisor == nil {
 		return nil, fmt.Errorf("pipeline database and worker supervisor are required")
@@ -197,11 +199,10 @@ func (runner *Runner) Run(
 	case job.Protocol == "gh-session" && job.JobType == "site.oauth.consume":
 		return runner.runGitHubOAuthConsumption(ctx, job, attempt)
 	default:
-		return daemon.AcquisitionResult{}, fmt.Errorf(
-			"pipeline does not support protocol %q job type %q",
-			job.Protocol,
-			job.JobType,
-		)
+		return daemon.AcquisitionResult{}, &workflow.TypedError{
+			Category: workflow.ErrorUnsupportedCapability,
+			Message:  "pipeline execution capability is not installed",
+		}
 	}
 }
 
@@ -244,7 +245,7 @@ func decodeJobConfig(job jobs.Job, field string, target any) error {
 	}
 	raw, exists := snapshot.Config[field]
 	if !exists {
-		return fmt.Errorf("pipeline job snapshot is missing %q configuration", field)
+		return fmt.Errorf("%w for %q", errExecutionConfigMissing, field)
 	}
 	if err := json.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("decode pipeline %s configuration: %w", field, err)

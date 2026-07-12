@@ -45,10 +45,22 @@ func (runner *Runner) runMailRegister(
 ) (_ daemon.AcquisitionResult, runErr error) {
 	var config mailRegisterConfig
 	if err := decodeJobConfig(job, "mailRegister", &config); err != nil {
-		return daemon.AcquisitionResult{}, err
+		if errors.Is(err, errExecutionConfigMissing) {
+			return daemon.AcquisitionResult{}, &workflow.TypedError{
+				Category: workflow.ErrorUnsupportedCapability,
+				Message:  "mail registration execution capability is not installed",
+			}
+		}
+		return daemon.AcquisitionResult{}, &workflow.TypedError{
+			Category: workflow.ErrorInvalidConfig,
+			Message:  "mail registration execution configuration is invalid",
+		}
 	}
 	if err := validateMailRegisterConfig(config); err != nil {
-		return daemon.AcquisitionResult{}, err
+		return daemon.AcquisitionResult{}, &workflow.TypedError{
+			Category: workflow.ErrorInvalidConfig,
+			Message:  "mail registration execution configuration is invalid",
+		}
 	}
 	addressReference, err := secrets.ParseReference(config.AddressSecretRef)
 	if err != nil {

@@ -75,7 +75,7 @@ func (app *application) newRunCommand() *cobra.Command {
 			if !ok || (protocol != "gh-session" && protocol != "mail-register") {
 				return fmt.Errorf("profile revision %q has no supported protocol", revision.ID)
 			}
-			targetID, jobType, err = resolveRunDefaults(config, targetID, jobType)
+			targetID, jobType, err = resolveRunDefaults(revision.ID, config, targetID, jobType)
 			if err != nil {
 				return err
 			}
@@ -108,12 +108,17 @@ func (app *application) newRunCommand() *cobra.Command {
 	command.Flags().StringVar(&revisionID, "revision", "", "specific immutable profile revision")
 	command.Flags().StringVar(&targetID, "target", "", "site or stock target ID")
 	command.Flags().StringVar(&triggerKey, "trigger-key", "", "manual idempotency key; generated when omitted")
-	command.Flags().StringVar(&jobType, "job-type", "", "worker job type; defaults to the profile or acquire")
+	command.Flags().StringVar(&jobType, "job-type", "", "worker job type; defaults to the profile schedule")
 	command.AddCommand(app.newRunResumeCommand())
 	return command
 }
 
-func resolveRunDefaults(config map[string]any, targetID, jobType string) (string, string, error) {
+func resolveRunDefaults(
+	profileRevisionID string,
+	config map[string]any,
+	targetID string,
+	jobType string,
+) (string, string, error) {
 	if targetID == "" || jobType == "" {
 		if rawDefaults, exists := config["run"]; exists {
 			defaults, ok := rawDefaults.(map[string]any)
@@ -128,16 +133,73 @@ func resolveRunDefaults(config map[string]any, targetID, jobType string) (string
 			}
 		}
 	}
+	if targetID == "" || jobType == "" {
+		definitions, err := scheduler.DefinitionsFromProfile(profileRevisionID, config)
+		if err == nil {
+			candidates := append([]scheduler.ScheduleDefinition(nil), definitions...)
+			if targetID != "" {
+				candidates = filterRunDefinitions(candidates, func(definition scheduler.ScheduleDefinition) bool {
+					return definition.TargetID == targetID
+				})
+			}
+			if jobType != "" {
+				candidates = filterRunDefinitions(candidates, func(definition scheduler.ScheduleDefinition) bool {
+					return definition.JobType == jobType
+				})
+			}
+			if targetID == "" && jobType == "" {
+				acquisition := filterRunDefinitions(candidates, func(definition scheduler.ScheduleDefinition) bool {
+					return definition.JobType != "github.session.produce"
+				})
+				if len(acquisition) != 0 {
+					candidates = acquisition
+				}
+			}
+			if len(candidates) == 1 {
+				if targetID == "" {
+					targetID = candidates[0].TargetID
+				}
+				if jobType == "" {
+					jobType = candidates[0].JobType
+				}
+			} else if len(candidates) > 1 && targetID == "" {
+				return "", "", fmt.Errorf("--target is required when a profile has multiple runnable targets")
+			}
+		}
+	}
 	if strings.TrimSpace(targetID) == "" || strings.TrimSpace(targetID) != targetID {
 		return "", "", fmt.Errorf("--target is required and must not contain surrounding whitespace")
 	}
 	if jobType == "" {
-		jobType = "acquire"
+		protocol, _ := config["protocol"].(string)
+		switch protocol {
+		case "mail-register":
+			jobType = "site.register"
+		case "gh-session":
+			if targetID == "github-session-stock" {
+				jobType = "github.session.produce"
+			} else {
+				jobType = "site.oauth.consume"
+			}
+		}
 	}
 	if strings.TrimSpace(jobType) == "" || strings.TrimSpace(jobType) != jobType {
 		return "", "", fmt.Errorf("--job-type must not be empty or contain surrounding whitespace")
 	}
 	return targetID, jobType, nil
+}
+
+func filterRunDefinitions(
+	definitions []scheduler.ScheduleDefinition,
+	keep func(scheduler.ScheduleDefinition) bool,
+) []scheduler.ScheduleDefinition {
+	filtered := definitions[:0]
+	for _, definition := range definitions {
+		if keep(definition) {
+			filtered = append(filtered, definition)
+		}
+	}
+	return filtered
 }
 
 func (app *application) newRunResumeCommand() *cobra.Command {
