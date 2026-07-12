@@ -2,6 +2,8 @@ SHELL := /bin/sh
 
 GO_FILES := $(shell find . -name '*.go' -not -path './.worktrees/*')
 NODE_FILES := $(shell find workers/github-node -name '*.js' -not -path '*/node_modules/*' 2>/dev/null)
+GITHUB_WORKER_IMAGE ?= keypool-orchestrator/github-worker:local
+COMPATIBILITY_WORKER_IMAGE ?= keypool-orchestrator/compatibility-worker:local
 
 .PHONY: fmt fmt-check lint lint-go lint-node lint-python test test-go test-node test-python test-race test-contract schema secret-scan build audit-go audit-node audit-python dependency-audit container-config container-build release-scan test-live verify clean
 
@@ -70,6 +72,14 @@ container-config:
 
 container-build: container-config
 	docker compose build --no-cache
+	docker build --no-cache \
+		--file workers/github-node/Dockerfile \
+		--tag "$(GITHUB_WORKER_IMAGE)" \
+		.
+	docker build --no-cache \
+		--file workers/compatibility-python/Dockerfile \
+		--tag "$(COMPATIBILITY_WORKER_IMAGE)" \
+		.
 
 release-scan:
 	go run ./cmd/secretscan --git-history

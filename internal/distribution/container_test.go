@@ -584,6 +584,24 @@ func TestDistributionIncludesQuickstartDocumentationAndAutomation(t *testing.T) 
 	}
 }
 
+func TestContainerBuildCoversControllerAndSeparateWorkerImages(t *testing.T) {
+	root := repositoryRoot(t)
+	makefile := readFile(t, filepath.Join(root, "Makefile"))
+	for _, token := range []string{
+		"GITHUB_WORKER_IMAGE ?= keypool-orchestrator/github-worker:local",
+		"COMPATIBILITY_WORKER_IMAGE ?= keypool-orchestrator/compatibility-worker:local",
+		"docker compose build --no-cache",
+		"--file workers/github-node/Dockerfile",
+		"--file workers/compatibility-python/Dockerfile",
+		"--tag \"$(GITHUB_WORKER_IMAGE)\"",
+		"--tag \"$(COMPATIBILITY_WORKER_IMAGE)\"",
+	} {
+		if !strings.Contains(makefile, token) {
+			t.Errorf("container-build does not cover distribution artifact %q", token)
+		}
+	}
+}
+
 func TestLiveWorkerOperatorDocumentationCoversGuardAndRuntimeBoundaries(t *testing.T) {
 	root := repositoryRoot(t)
 	requireDocumentationTokens(t, root, "README.md", []string{
