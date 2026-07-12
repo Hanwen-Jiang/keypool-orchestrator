@@ -100,6 +100,27 @@ func TestV1SchemaExamples(t *testing.T) {
 	}
 }
 
+func TestWorkerManifestRequiresNonEmptyUniqueCapabilityModes(t *testing.T) {
+	schema := compileSchema(t, "worker-manifest")
+	base := readExample(t, "valid", "worker-manifest").(map[string]any)
+	capability := base["capabilities"].([]any)[0].(map[string]any)
+
+	delete(capability, "modes")
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("worker capability without modes accepted")
+	}
+
+	capability["modes"] = []any{}
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("worker capability with no modes accepted")
+	}
+
+	capability["modes"] = []any{"fixture", "fixture"}
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("worker capability with duplicate modes accepted")
+	}
+}
+
 func TestValidateV1UsesEmbeddedCanonicalSchemas(t *testing.T) {
 	for _, name := range schemaNames {
 		t.Run(name, func(t *testing.T) {

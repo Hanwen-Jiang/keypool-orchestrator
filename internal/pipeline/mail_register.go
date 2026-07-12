@@ -116,6 +116,7 @@ func (runner *Runner) runMailRegister(
 	siteAccountInput := "site.account"
 	siteOTPInput := "site.otp"
 	siteResult, err := runner.dispatch(ctx, workers.DispatchInput{
+		Mode:    "fixture",
 		Process: runner.compatibilityWorker,
 		Request: contracts.JobRequest{
 			SchemaVersion:     "v1",
@@ -127,6 +128,7 @@ func (runner *Runner) runMailRegister(
 			Deadline:          runner.now().UTC().Add(2 * time.Minute),
 			RunDirectory:      siteDirectory,
 			Config: map[string]any{
+				"mode":        "fixture",
 				"siteFixture": siteFixture,
 				"identity": map[string]any{
 					"resourceId":    config.MailboxResourceID,
@@ -229,6 +231,7 @@ func (runner *Runner) runMailOTP(
 	}
 	mailAddressInput := "mail.address"
 	otpResult, err := runner.dispatch(ctx, workers.DispatchInput{
+		Mode:    "fixture",
 		Process: runner.compatibilityWorker,
 		Request: contracts.JobRequest{
 			SchemaVersion:     "v1",
@@ -240,6 +243,7 @@ func (runner *Runner) runMailOTP(
 			Deadline:          runner.now().UTC().Add(2 * time.Minute),
 			RunDirectory:      otpDirectory,
 			Config: map[string]any{
+				"mode":          "fixture",
 				"messageSource": "mail-api",
 				"address": map[string]any{
 					"resourceId":    config.MailboxResourceID,

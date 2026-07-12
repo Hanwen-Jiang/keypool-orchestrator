@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,9 +15,10 @@ import (
 )
 
 var (
-	ErrWorkerUnavailable = errors.New("worker unavailable before execute acceptance")
-	ErrWorkerInterrupted = errors.New("worker interrupted after execute acceptance")
-	ErrArtifactPath      = errors.New("worker artifact path escapes run directory")
+	ErrWorkerUnavailable     = errors.New("worker unavailable before execute acceptance")
+	ErrWorkerInterrupted     = errors.New("worker interrupted after execute acceptance")
+	ErrUnsupportedCapability = errors.New("worker capability mode is unsupported")
+	ErrArtifactPath          = errors.New("worker artifact path escapes run directory")
 )
 
 type SupervisorOptions struct {
@@ -29,6 +31,7 @@ type SupervisorOptions struct {
 }
 
 type DispatchInput struct {
+	Mode             string
 	Process          ProcessSpec
 	Request          contracts.JobRequest
 	SecretReferences map[string]secrets.Reference
@@ -117,6 +120,9 @@ func (supervisor *Supervisor) Dispatch(
 	input DispatchInput,
 	onEvent EventHandler,
 ) (contracts.JobResult, error) {
+	if err := validateDispatchMode(input.Mode, input.Request); err != nil {
+		return contracts.JobResult{}, err
+	}
 	request, redactor, forget, err := supervisor.resolveDispatchSecrets(ctx, input)
 	if err != nil {
 		return contracts.JobResult{}, err
@@ -124,9 +130,19 @@ func (supervisor *Supervisor) Dispatch(
 	defer forget()
 
 	for attempt := 0; ; attempt++ {
-		result, accepted, dispatchErr := supervisor.dispatchOnce(ctx, input.Process, request, redactor, onEvent)
+		result, accepted, dispatchErr := supervisor.dispatchOnce(
+			ctx,
+			input.Process,
+			input.Mode,
+			request,
+			redactor,
+			onEvent,
+		)
 		if dispatchErr == nil {
 			return result, nil
+		}
+		if errors.Is(dispatchErr, ErrUnsupportedCapability) {
+			return contracts.JobResult{}, dispatchErr
 		}
 		if accepted {
 			return contracts.JobResult{}, fmt.Errorf("%w: %w", ErrWorkerInterrupted, dispatchErr)
@@ -148,6 +164,7 @@ func (supervisor *Supervisor) Dispatch(
 func (supervisor *Supervisor) dispatchOnce(
 	ctx context.Context,
 	spec ProcessSpec,
+	mode string,
 	request contracts.JobRequest,
 	redactor secrets.Redactor,
 	onEvent EventHandler,
@@ -181,11 +198,11 @@ func (supervisor *Supervisor) dispatchOnce(
 		<-stderrDone
 		return contracts.JobResult{}, false, withStderr(err, stderr.String(), redactor)
 	}
-	if _, exists := initialized.Manifest.TaskSchemas[request.TaskType]; !exists {
+	if err := validateManifestCapabilityMode(initialized.Manifest, request.TaskType, mode); err != nil {
 		supervisor.finishProcess(process, waitResult)
 		<-stderrDone
 		return contracts.JobResult{}, false, withStderr(
-			fmt.Errorf("worker %q does not advertise task %q", initialized.Manifest.WorkerID, request.TaskType),
+			err,
 			stderr.String(),
 			redactor,
 		)
@@ -235,6 +252,120 @@ func (supervisor *Supervisor) dispatchOnce(
 		return contracts.JobResult{}, accepted, withStderr(executeErr, stderr.String(), redactor)
 	}
 	return result, true, nil
+}
+
+func validateDispatchMode(mode string, request contracts.JobRequest) error {
+	if strings.TrimSpace(mode) == "" {
+		return fmt.Errorf("%w: dispatch mode is required", ErrUnsupportedCapability)
+	}
+	requestMode, ok := request.Config["mode"].(string)
+	if !ok || requestMode == "" || requestMode != mode {
+		return fmt.Errorf(
+			"%w: request config mode must exactly match dispatch mode %q",
+			ErrUnsupportedCapability,
+			mode,
+		)
+	}
+	return nil
+}
+
+func validateManifestCapabilityMode(
+	manifest contracts.WorkerManifest,
+	taskType string,
+	mode string,
+) error {
+	capabilities, err := validateCapabilityCatalog(manifest)
+	if err != nil {
+		return err
+	}
+	capability, exists := capabilities[taskType]
+	if !exists {
+		return fmt.Errorf(
+			"%w: worker %q does not advertise capability %q",
+			ErrUnsupportedCapability,
+			manifest.WorkerID,
+			taskType,
+		)
+	}
+	for _, advertisedMode := range capability.Modes {
+		if advertisedMode == mode {
+			return nil
+		}
+	}
+	return fmt.Errorf(
+		"%w: worker %q capability %q does not advertise mode %q",
+		ErrUnsupportedCapability,
+		manifest.WorkerID,
+		taskType,
+		mode,
+	)
+}
+
+func validateCapabilityCatalog(
+	manifest contracts.WorkerManifest,
+) (map[string]contracts.WorkerCapability, error) {
+	capabilities := make(map[string]contracts.WorkerCapability, len(manifest.Capabilities))
+	for _, capability := range manifest.Capabilities {
+		if _, exists := capabilities[capability.Name]; exists {
+			return nil, fmt.Errorf(
+				"%w: worker %q advertises duplicate capability %q",
+				ErrUnsupportedCapability,
+				manifest.WorkerID,
+				capability.Name,
+			)
+		}
+		seenModes := make(map[string]struct{}, len(capability.Modes))
+		for _, advertisedMode := range capability.Modes {
+			if advertisedMode == "" {
+				return nil, fmt.Errorf(
+					"%w: worker %q capability %q advertises an empty mode",
+					ErrUnsupportedCapability,
+					manifest.WorkerID,
+					capability.Name,
+				)
+			}
+			if _, exists := seenModes[advertisedMode]; exists {
+				return nil, fmt.Errorf(
+					"%w: worker %q capability %q advertises duplicate mode %q",
+					ErrUnsupportedCapability,
+					manifest.WorkerID,
+					capability.Name,
+					advertisedMode,
+				)
+			}
+			seenModes[advertisedMode] = struct{}{}
+		}
+		if len(capability.Modes) == 0 {
+			return nil, fmt.Errorf(
+				"%w: worker %q capability %q advertises no modes",
+				ErrUnsupportedCapability,
+				manifest.WorkerID,
+				capability.Name,
+			)
+		}
+		capabilities[capability.Name] = capability
+	}
+	for taskType := range manifest.TaskSchemas {
+		if _, exists := capabilities[taskType]; !exists {
+			return nil, fmt.Errorf(
+				"%w: worker %q task schema %q has no matching capability",
+				ErrUnsupportedCapability,
+				manifest.WorkerID,
+				taskType,
+			)
+		}
+	}
+	for capabilityName := range capabilities {
+		if _, exists := manifest.TaskSchemas[capabilityName]; !exists {
+			return nil, fmt.Errorf(
+				"%w: worker %q capability %q has no matching task schema",
+				ErrUnsupportedCapability,
+				manifest.WorkerID,
+				capabilityName,
+			)
+		}
+	}
+	return capabilities, nil
 }
 
 func (supervisor *Supervisor) finishProcess(process Process, waitResult <-chan error) {

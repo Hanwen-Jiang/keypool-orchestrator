@@ -73,6 +73,13 @@ in its manifest. If no version overlaps, it returns JSON-RPC error `-32001` and
 does not accept work. The controller validates the manifest against
 `worker-manifest.schema.json` before dispatch.
 
+Every task schema has exactly one same-named capability. Every capability
+advertises at least one unique mode. The controller selects one explicit mode
+for a dispatch and requires the same value in `JobRequest.config.mode`. After
+initialization it verifies the exact task, task schema, capability, and mode
+before sending `execute`. A missing capability or unsupported mode is a
+pre-accept failure and is never silently replaced with another mode.
+
 ## Requests
 
 ### `health`
@@ -101,7 +108,9 @@ cannot silently enable unverified behavior.
 
 `execute` params are a complete `JobRequest`. The worker validates protocol,
 task type, deadline, run directory, required leases, resolved non-secret config,
-and transient secret names before accepting.
+transient secret names, and the explicit `config.mode` before accepting. A
+worker executes only a mode it currently advertises for that task; in
+particular, `live` never falls back to `fixture`.
 
 An accepted request receives this response before any notification for the
 attempt:

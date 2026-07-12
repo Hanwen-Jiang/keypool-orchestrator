@@ -71,6 +71,7 @@ func (runner *Runner) runGitHubSessionProduction(
 	identityPassphraseInput := "github.password"
 	verificationCodeInput := "github.otp"
 	result, err := runner.dispatch(ctx, workers.DispatchInput{
+		Mode:    "fixture",
 		Process: runner.githubWorker,
 		Request: contracts.JobRequest{
 			SchemaVersion:     "v1",
@@ -82,6 +83,7 @@ func (runner *Runner) runGitHubSessionProduction(
 			Deadline:          runner.now().UTC().Add(2 * time.Minute),
 			RunDirectory:      runDirectory,
 			Config: map[string]any{
+				"mode":      "fixture",
 				"sessionId": config.SessionID,
 				"identity": map[string]any{
 					"identityRef":    config.SourceIdentityRef,
@@ -195,6 +197,7 @@ func (runner *Runner) runGitHubOAuthConsumption(
 		return daemon.AcquisitionResult{}, err
 	}
 	result, err := runner.dispatch(ctx, workers.DispatchInput{
+		Mode:    "fixture",
 		Process: runner.githubWorker,
 		Request: contracts.JobRequest{
 			SchemaVersion:     "v1",
@@ -206,6 +209,7 @@ func (runner *Runner) runGitHubOAuthConsumption(
 			Deadline:          runner.now().UTC().Add(2 * time.Minute),
 			RunDirectory:      runDirectory,
 			Config: map[string]any{
+				"mode":                  "fixture",
 				"sessionResourceId":     leased.Resource.ID,
 				"sessionMaterialSecret": sessionMaterialInput,
 				"site":                  site,

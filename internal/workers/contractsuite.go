@@ -95,6 +95,9 @@ func RunContractSuite(ctx context.Context, options ContractSuiteOptions) (Contra
 	if initialized.Manifest.WorkerID == "" {
 		return ContractSummary{}, errors.New("worker manifest has no worker id")
 	}
+	if _, err := validateCapabilityCatalog(initialized.Manifest); err != nil {
+		return ContractSummary{}, fmt.Errorf("worker manifest capability catalog: %w", err)
+	}
 
 	health, err := client.Health(ctx)
 	if err != nil {
@@ -108,13 +111,16 @@ func RunContractSuite(ctx context.Context, options ContractSuiteOptions) (Contra
 	if err != nil {
 		return ContractSummary{}, fmt.Errorf("worker capabilities: %w", err)
 	}
-	if !hasCapability(capabilities.Capabilities, "hello.echo") {
-		return ContractSummary{}, errors.New("worker does not advertise hello.echo")
+	currentManifest := initialized.Manifest
+	currentManifest.Capabilities = capabilities.Capabilities
+	currentManifest.TaskSchemas = capabilities.TaskSchemas
+	if err := validateManifestCapabilityMode(currentManifest, "hello.echo", "fixture"); err != nil {
+		return ContractSummary{}, fmt.Errorf("worker fixture capability: %w", err)
 	}
 
 	const transientSecret = "CONTRACT_TEST_SECRET_VALUE"
 	request := contractJobRequest("job-contract-execute", "attempt-contract-execute", time.Now().Add(2*time.Second))
-	request.Config = map[string]any{"message": "visible " + transientSecret}
+	request.Config = map[string]any{"mode": "fixture", "message": "visible " + transientSecret}
 	request.TransientSecrets = map[string]string{"fixture": transientSecret}
 	var events []contracts.JobEvent
 	result, err := client.Execute(ctx, request, func(event contracts.JobEvent) {
@@ -136,7 +142,7 @@ func RunContractSuite(ctx context.Context, options ContractSuiteOptions) (Contra
 	}
 
 	cancelRequest := contractJobRequest("job-contract-cancel", "attempt-contract-cancel", time.Now().Add(50*time.Millisecond))
-	cancelRequest.Config = map[string]any{"message": "fixture delayed", "delayMs": 5000}
+	cancelRequest.Config = map[string]any{"mode": "fixture", "message": "fixture delayed", "delayMs": 5000}
 	cancelled, err := client.Execute(context.Background(), cancelRequest, nil)
 	if err != nil {
 		return ContractSummary{}, fmt.Errorf("cancel fixture job: %w", err)
@@ -173,17 +179,8 @@ func contractJobRequest(jobID, attemptID string, deadline time.Time) contracts.J
 		TaskType:         "hello.echo",
 		Deadline:         deadline.UTC(),
 		RunDirectory:     "/run/keypool/jobs/" + jobID,
-		Config:           map[string]any{"message": "fixture hello"},
+		Config:           map[string]any{"mode": "fixture", "message": "fixture hello"},
 		TransientSecrets: map[string]string{},
 		Leases:           []contracts.ResourceLease{},
 	}
-}
-
-func hasCapability(capabilities []contracts.WorkerCapability, name string) bool {
-	for _, capability := range capabilities {
-		if capability.Name == name {
-			return true
-		}
-	}
-	return false
 }

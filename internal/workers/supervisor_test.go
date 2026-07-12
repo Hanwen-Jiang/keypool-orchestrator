@@ -70,6 +70,7 @@ func TestSupervisorRestartsOnlyBeforeExecuteAcceptance(t *testing.T) {
 	request := supervisorFixtureRequest(t)
 	var events []contracts.JobEvent
 	_, err = supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:             "fixture",
 		Process:          ProcessSpec{Command: "fixture-worker"},
 		Request:          request,
 		SecretReferences: map[string]secrets.Reference{"apiToken": reference},
@@ -102,6 +103,7 @@ func TestSupervisorBoundsPreAcceptRestarts(t *testing.T) {
 		InitializationTimeout: time.Second,
 	})
 	_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:    "fixture",
 		Process: ProcessSpec{Command: "fixture-worker"},
 		Request: supervisorFixtureRequest(t),
 	}, nil)
@@ -134,6 +136,7 @@ func TestSupervisorReturnsTerminalResultEvenWhenProcessThenExits(t *testing.T) {
 	}}
 	supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
 	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:    "fixture",
 		Process: ProcessSpec{Command: "fixture-worker"},
 		Request: supervisorFixtureRequest(t),
 	}, nil)
@@ -178,6 +181,7 @@ func TestSupervisorDeadlineCancelsWorker(t *testing.T) {
 	request := supervisorFixtureRequest(t)
 	request.Deadline = time.Now().Add(30 * time.Millisecond).UTC()
 	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:    "fixture",
 		Process: ProcessSpec{Command: "fixture-worker"},
 		Request: request,
 	}, nil)
@@ -211,6 +215,7 @@ func TestSupervisorRejectsProtocolBeforeExecuteAndUnsafeArtifacts(t *testing.T) 
 		}}
 		supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
 		_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+			Mode:    "fixture",
 			Process: ProcessSpec{Command: "fixture-worker"},
 			Request: supervisorFixtureRequest(t),
 		}, nil)
@@ -246,6 +251,7 @@ func TestSupervisorRejectsProtocolBeforeExecuteAndUnsafeArtifacts(t *testing.T) 
 		}}
 		supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
 		_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+			Mode:    "fixture",
 			Process: ProcessSpec{Command: "fixture-worker"},
 			Request: supervisorFixtureRequest(t),
 		}, nil)
@@ -286,6 +292,7 @@ func TestSupervisorRedactsTerminalResultFields(t *testing.T) {
 		Resolver: secrets.NewResolver(secrets.ResolverOptions{}),
 	})
 	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:             "fixture",
 		Process:          ProcessSpec{Command: "fixture-worker"},
 		Request:          supervisorFixtureRequest(t),
 		SecretReferences: map[string]secrets.Reference{"apiToken": reference},
@@ -299,6 +306,161 @@ func TestSupervisorRedactsTerminalResultFields(t *testing.T) {
 	}
 	if strings.Contains(string(serialized), resolvedValue) || !strings.Contains(string(serialized), secrets.RedactedMarker) {
 		t.Fatalf("terminal result was not redacted: %s", serialized)
+	}
+}
+
+func TestSupervisorRequiresExplicitMatchingModeBeforeStartingWorker(t *testing.T) {
+	factory := &scriptedProcessFactory{}
+	supervisor := NewSupervisor(SupervisorOptions{Factory: factory})
+	request := supervisorFixtureRequest(t)
+
+	_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: request,
+	}, nil)
+	if !errors.Is(err, ErrUnsupportedCapability) {
+		t.Fatalf("missing dispatch mode error=%v want ErrUnsupportedCapability", err)
+	}
+	if factory.StartCount() != 0 {
+		t.Fatalf("worker starts=%d want 0", factory.StartCount())
+	}
+
+	request.Config["mode"] = "live"
+	_, err = supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:    "fixture",
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: request,
+	}, nil)
+	if !errors.Is(err, ErrUnsupportedCapability) {
+		t.Fatalf("mismatched request mode error=%v want ErrUnsupportedCapability", err)
+	}
+	if factory.StartCount() != 0 {
+		t.Fatalf("worker starts=%d want 0", factory.StartCount())
+	}
+}
+
+func TestSupervisorRejectsUnadvertisedCapabilityModeBeforeExecute(t *testing.T) {
+	testCases := []struct {
+		name     string
+		mode     string
+		manifest func() contracts.WorkerManifest
+	}{
+		{
+			name: "schema without capability",
+			mode: "fixture",
+			manifest: func() contracts.WorkerManifest {
+				manifest := fixtureManifest()
+				manifest.Capabilities = []contracts.WorkerCapability{{
+					Name: "other.task", Version: "v1", Modes: []string{"fixture"},
+				}}
+				return manifest
+			},
+		},
+		{
+			name:     "mode not advertised",
+			mode:     "live",
+			manifest: fixtureManifest,
+		},
+		{
+			name: "duplicate capability",
+			mode: "fixture",
+			manifest: func() contracts.WorkerManifest {
+				manifest := fixtureManifest()
+				manifest.Capabilities = append(manifest.Capabilities, contracts.WorkerCapability{
+					Name: "hello.echo", Version: "v2", Modes: []string{"fixture"},
+				})
+				return manifest
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			executeCount := 0
+			factory := &scriptedProcessFactory{scripts: []workerScript{
+				func(codec *Codec, _ io.Writer) error {
+					initialize, err := codec.Read()
+					if err != nil {
+						return err
+					}
+					if err := codec.Write(Message{
+						JSONRPC: "2.0",
+						ID:      initialize.ID,
+						Result: marshalScript(InitializeResult{
+							ProtocolVersion: ProtocolV1,
+							Manifest:        testCase.manifest(),
+						}),
+					}); err != nil {
+						return err
+					}
+					if _, err := codec.Read(); err == nil {
+						executeCount++
+					}
+					return nil
+				},
+			}}
+			supervisor := NewSupervisor(SupervisorOptions{
+				Factory:              factory,
+				MaxPreAcceptRestarts: 3,
+			})
+			request := supervisorFixtureRequest(t)
+			request.Config["mode"] = testCase.mode
+			_, err := supervisor.Dispatch(context.Background(), DispatchInput{
+				Mode:    testCase.mode,
+				Process: ProcessSpec{Command: "fixture-worker"},
+				Request: request,
+			}, nil)
+			if !errors.Is(err, ErrUnsupportedCapability) {
+				t.Fatalf("dispatch error=%v want ErrUnsupportedCapability", err)
+			}
+			if executeCount != 0 || factory.StartCount() != 1 {
+				t.Fatalf("executeCount=%d starts=%d want 0,1", executeCount, factory.StartCount())
+			}
+		})
+	}
+}
+
+func TestSupervisorDispatchesAdvertisedCapabilityMode(t *testing.T) {
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			execute, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			var request contracts.JobRequest
+			if err := json.Unmarshal(execute.Params, &request); err != nil {
+				return err
+			}
+			if request.Config["mode"] != "fixture" {
+				return fmt.Errorf("execute config mode=%v want fixture", request.Config["mode"])
+			}
+			if err := codec.Write(Message{
+				JSONRPC: "2.0", ID: execute.ID,
+				Result: marshalScript(ExecuteAck{Accepted: true}),
+			}); err != nil {
+				return err
+			}
+			return codec.Write(Message{
+				JSONRPC: "2.0", Method: NotificationResult,
+				Params: marshalScript(fixtureResult()),
+			})
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{Factory: factory})
+	request := supervisorFixtureRequest(t)
+	request.Config["mode"] = "fixture"
+	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
+		Mode:    "fixture",
+		Process: ProcessSpec{Command: "fixture-worker"},
+		Request: request,
+	}, nil)
+	if err != nil {
+		t.Fatalf("dispatch supported mode: %v", err)
+	}
+	if result.Status != "succeeded" || factory.StartCount() != 1 {
+		t.Fatalf("result=%#v starts=%d", result, factory.StartCount())
 	}
 }
 
@@ -389,6 +551,7 @@ func TestSupervisorBoundsWorkerHealthProbe(t *testing.T) {
 func supervisorFixtureRequest(t *testing.T) contracts.JobRequest {
 	t.Helper()
 	request := fixtureJobRequest()
+	request.Config["mode"] = "fixture"
 	request.RunDirectory = t.TempDir()
 	request.Deadline = time.Now().Add(time.Second).UTC()
 	return request
