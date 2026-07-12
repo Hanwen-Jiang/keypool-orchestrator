@@ -1,0 +1,250 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/attemptbroker"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+)
+
+var (
+	ErrOTPProviderUnavailable = errors.New("OTP provider mode is unavailable")
+	ErrOTPProviderFailed      = errors.New("OTP provider operation failed")
+	otpIdentityPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+)
+
+func GitHubBrokerTokenInput() string {
+	return strings.Join([]string{"github", "broker", "token"}, ".")
+}
+
+type OTPPrepareInput struct {
+	IdentityRef string
+	Deadline    time.Time
+}
+
+type OTPPrepareResult struct {
+	Snapshot        any
+	ResourceUpdates []contracts.ResourceUpdate
+}
+
+type OTPPollInput struct {
+	IdentityRef string
+	Purpose     string
+	Deadline    time.Time
+	Snapshot    any
+}
+
+type OTPClaimResult struct {
+	SecretReference secrets.Reference
+	ResourceUpdates []contracts.ResourceUpdate
+}
+
+type OTPProvider interface {
+	SupportsMode(string) bool
+	Prepare(context.Context, OTPPrepareInput) (OTPPrepareResult, error)
+	PollAndClaim(context.Context, OTPPollInput) (OTPClaimResult, error)
+}
+
+type OTPProviderError struct {
+	Category   string
+	ReasonCode string
+}
+
+func (providerError *OTPProviderError) Error() string {
+	return "OTP provider failed"
+}
+
+type OTPUpdateApplier func(context.Context, []contracts.ResourceUpdate) error
+
+type GitHubOTPBrokerInput struct {
+	Mode         string
+	RunDirectory string
+	IdentityRef  string
+	Deadline     time.Time
+	Provider     OTPProvider
+	Resolver     secrets.Resolver
+	Redactor     secrets.Redactor
+	Random       io.Reader
+	ApplyUpdates OTPUpdateApplier
+}
+
+type OTPDispatch func(context.Context, map[string][]byte) error
+
+func runWithGitHubOTPBroker(
+	ctx context.Context,
+	input GitHubOTPBrokerInput,
+	dispatch OTPDispatch,
+) error {
+	if input.Provider == nil || !input.Provider.SupportsMode(input.Mode) {
+		return ErrOTPProviderUnavailable
+	}
+	if ctx == nil || dispatch == nil || input.Resolver == nil ||
+		!otpIdentityPattern.MatchString(input.IdentityRef) ||
+		(input.Mode != "fixture" && input.Mode != "live") || !input.Deadline.After(time.Now()) {
+		return ErrOTPProviderFailed
+	}
+	redactor := input.Redactor
+	if redactor == nil {
+		redactor = secrets.NewRedactor()
+	}
+	prepared, err := input.Provider.Prepare(ctx, OTPPrepareInput{
+		IdentityRef: input.IdentityRef,
+		Deadline:    input.Deadline,
+	})
+	if err != nil {
+		if contextError(ctx, err) != nil {
+			return contextError(ctx, err)
+		}
+		return ErrOTPProviderFailed
+	}
+	if err := applyOTPUpdates(ctx, input.ApplyUpdates, prepared.ResourceUpdates); err != nil {
+		return err
+	}
+
+	server, err := attemptbroker.Start(ctx, attemptbroker.Options{
+		RunDirectory: input.RunDirectory,
+		IdentityRef:  input.IdentityRef,
+		Deadline:     input.Deadline,
+		Random:       input.Random,
+		Redactor:     redactor,
+		Handler: func(handlerContext context.Context, request attemptbroker.Request) ([]byte, error) {
+			claim, err := input.Provider.PollAndClaim(handlerContext, OTPPollInput{
+				IdentityRef: request.IdentityRef,
+				Purpose:     request.Purpose,
+				Deadline:    input.Deadline,
+				Snapshot:    prepared.Snapshot,
+			})
+			if err != nil {
+				if contextError(handlerContext, err) != nil {
+					return nil, contextError(handlerContext, err)
+				}
+				return nil, brokerProviderFailure(err)
+			}
+			if _, err := secrets.ParseReference(claim.SecretReference.String()); err != nil {
+				return nil, attemptbroker.NewFailure("fatal", "provider_failed")
+			}
+			if err := applyOTPUpdates(handlerContext, input.ApplyUpdates, claim.ResourceUpdates); err != nil {
+				return nil, attemptbroker.NewFailure("fatal", "provider_failed")
+			}
+			code, err := input.Resolver.Resolve(handlerContext, claim.SecretReference)
+			if err != nil {
+				secrets.Wipe(code)
+				return nil, attemptbroker.NewFailure("fatal", "provider_failed")
+			}
+			redactor.AddSecret(code)
+			return code, nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("start GitHub OTP broker: %w", err)
+	}
+	token := server.CapabilityToken()
+	if len(token) == 0 {
+		_ = server.Close()
+		return ErrOTPProviderFailed
+	}
+	tokenInput := GitHubBrokerTokenInput()
+	runtimeSecrets := map[string][]byte{tokenInput: token}
+	dispatchErr := dispatch(ctx, runtimeSecrets)
+	closeErr := server.Close()
+	secrets.Wipe(token)
+	delete(runtimeSecrets, tokenInput)
+	if dispatchErr != nil {
+		return dispatchErr
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close GitHub OTP broker: %w", closeErr)
+	}
+	return nil
+}
+
+func applyOTPUpdates(
+	ctx context.Context,
+	apply OTPUpdateApplier,
+	updates []contracts.ResourceUpdate,
+) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	if apply == nil || apply(ctx, updates) != nil {
+		return ErrOTPProviderFailed
+	}
+	return nil
+}
+
+func brokerProviderFailure(err error) error {
+	var providerError *OTPProviderError
+	if errors.As(err, &providerError) {
+		return attemptbroker.NewFailure(providerError.Category, providerError.ReasonCode)
+	}
+	return attemptbroker.NewFailure("fatal", "provider_failed")
+}
+
+func contextError(ctx context.Context, err error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return nil
+}
+
+type FixtureOTPProvider struct {
+	reference secrets.Reference
+}
+
+type fixtureOTPSnapshot struct {
+	identityRef string
+	reference   secrets.Reference
+}
+
+func NewFixtureOTPProvider(reference secrets.Reference) *FixtureOTPProvider {
+	return &FixtureOTPProvider{reference: reference}
+}
+
+func (provider *FixtureOTPProvider) SupportsMode(mode string) bool {
+	return provider != nil && mode == "fixture"
+}
+
+func (provider *FixtureOTPProvider) Prepare(
+	ctx context.Context,
+	input OTPPrepareInput,
+) (OTPPrepareResult, error) {
+	if provider == nil || ctx == nil || ctx.Err() != nil ||
+		!otpIdentityPattern.MatchString(input.IdentityRef) || !input.Deadline.After(time.Now()) {
+		return OTPPrepareResult{}, ErrOTPProviderFailed
+	}
+	if _, err := secrets.ParseReference(provider.reference.String()); err != nil {
+		return OTPPrepareResult{}, ErrOTPProviderFailed
+	}
+	return OTPPrepareResult{Snapshot: fixtureOTPSnapshot{
+		identityRef: input.IdentityRef,
+		reference:   provider.reference,
+	}}, nil
+}
+
+func (provider *FixtureOTPProvider) PollAndClaim(
+	ctx context.Context,
+	input OTPPollInput,
+) (OTPClaimResult, error) {
+	snapshot, ok := input.Snapshot.(fixtureOTPSnapshot)
+	if provider == nil || ctx == nil || ctx.Err() != nil || !ok ||
+		snapshot.identityRef != input.IdentityRef || !validOTPPurpose(input.Purpose) ||
+		!input.Deadline.After(time.Now()) {
+		return OTPClaimResult{}, ErrOTPProviderFailed
+	}
+	return OTPClaimResult{SecretReference: snapshot.reference}, nil
+}
+
+func validOTPPurpose(value string) bool {
+	return value == attemptbroker.PurposeGitHubSignup ||
+		value == attemptbroker.PurposeGitHubDeviceVerification
+}

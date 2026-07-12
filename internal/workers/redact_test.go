@@ -45,3 +45,12 @@ func TestRedactorRemovesTransientSecretsFromStructuredValues(t *testing.T) {
 		t.Fatalf("input mutated: %#v", input)
 	}
 }
+
+func TestRedactorRegistersAttemptLocalSecretsAfterConstruction(t *testing.T) {
+	redactor := NewRedactor(nil)
+	secret := []byte("ATTEMPT_LOCAL_BROKER_TOKEN")
+	redactor.AddSecret(secret)
+	if got := redactor.String("token=ATTEMPT_LOCAL_BROKER_TOKEN"); strings.Contains(got, string(secret)) {
+		t.Fatalf("attempt-local secret remained in redacted output: %q", got)
+	}
+}

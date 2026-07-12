@@ -91,6 +91,48 @@ func TestSupervisorRestartsOnlyBeforeExecuteAcceptance(t *testing.T) {
 	}
 }
 
+func TestSupervisorRegistersInMemoryRuntimeSecretsForDispatchRedaction(t *testing.T) {
+	marker := []byte(strings.Repeat("r", 43))
+	supervisor := NewSupervisor(SupervisorOptions{})
+	request, redactor, forget, err := supervisor.resolveDispatchSecrets(
+		context.Background(),
+		DispatchInput{
+			Request:        supervisorFixtureRequest(t),
+			RuntimeSecrets: map[string][]byte{"github.broker.token": marker},
+		},
+	)
+	if err != nil {
+		t.Fatalf("resolve dispatch runtime secret: %v", err)
+	}
+	if request.TransientSecrets["github.broker.token"] != string(marker) {
+		t.Fatalf("runtime secret was not projected into the worker request")
+	}
+	if got := redactor.RedactString("failure " + string(marker)); strings.Contains(got, string(marker)) {
+		t.Fatalf("runtime secret remained in supervisor redaction: %q", got)
+	}
+	forget()
+	if len(request.TransientSecrets) != 0 {
+		t.Fatalf("runtime transient request values were not forgotten")
+	}
+}
+
+func TestSupervisorRejectsRuntimeSecretsOutsideBrokerCapability(t *testing.T) {
+	name := strings.Join([]string{"github", "broker", "token"}, ".")
+	for _, runtimeSecrets := range []map[string][]byte{
+		{"arbitrary.runtime.value": []byte(strings.Repeat("r", 43))},
+		{name: []byte(strings.Repeat("r", 42))},
+		{name: []byte(strings.Repeat("r", 42) + "/")},
+	} {
+		_, _, _, err := NewSupervisor(SupervisorOptions{}).resolveDispatchSecrets(
+			context.Background(),
+			DispatchInput{Request: supervisorFixtureRequest(t), RuntimeSecrets: runtimeSecrets},
+		)
+		if err == nil {
+			t.Fatalf("invalid runtime secret was accepted")
+		}
+	}
+}
+
 func TestSupervisorBoundsPreAcceptRestarts(t *testing.T) {
 	factory := &scriptedProcessFactory{scripts: []workerScript{
 		exitAfterReadingOneFrame,

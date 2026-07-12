@@ -22,13 +22,34 @@ func (supervisor *Supervisor) resolveDispatchSecrets(
 	if len(request.TransientSecrets) != 0 {
 		return contracts.JobRequest{}, nil, nil, fmt.Errorf("dispatch request must not contain pre-resolved transient secrets")
 	}
-	request.TransientSecrets = make(map[string]string, len(input.SecretReferences))
+	request.TransientSecrets = make(
+		map[string]string,
+		len(input.SecretReferences)+len(input.RuntimeSecrets),
+	)
 	redactor := secrets.NewRedactor()
 	forget := func() {
 		for name := range request.TransientSecrets {
 			request.TransientSecrets[name] = ""
 			delete(request.TransientSecrets, name)
 		}
+	}
+	runtimeNames := make([]string, 0, len(input.RuntimeSecrets))
+	for name := range input.RuntimeSecrets {
+		runtimeNames = append(runtimeNames, name)
+	}
+	sort.Strings(runtimeNames)
+	for _, name := range runtimeNames {
+		value := input.RuntimeSecrets[name]
+		if !validRuntimeSecret(name, value) {
+			forget()
+			return contracts.JobRequest{}, nil, nil, fmt.Errorf("runtime transient secret is invalid")
+		}
+		if _, exists := input.SecretReferences[name]; exists {
+			forget()
+			return contracts.JobRequest{}, nil, nil, fmt.Errorf("transient secret name is duplicated")
+		}
+		redactor.AddSecret(value)
+		request.TransientSecrets[name] = string(value)
 	}
 	if len(input.SecretReferences) == 0 {
 		return request, redactor, forget, nil
@@ -56,6 +77,20 @@ func (supervisor *Supervisor) resolveDispatchSecrets(
 		secrets.Wipe(value)
 	}
 	return request, redactor, forget, nil
+}
+
+func validRuntimeSecret(name string, value []byte) bool {
+	if name != strings.Join([]string{"github", "broker", "token"}, ".") || len(value) != 43 {
+		return false
+	}
+	for _, character := range value {
+		if (character < 'a' || character > 'z') &&
+			(character < 'A' || character > 'Z') &&
+			(character < '0' || character > '9') && character != '-' && character != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func redactJSONStrings(value any, redactor secrets.Redactor) error {

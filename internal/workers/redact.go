@@ -1,50 +1,34 @@
 package workers
 
 import (
-	"sort"
-	"strings"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 )
 
-const RedactedMarker = "[REDACTED]"
+const RedactedMarker = secrets.RedactedMarker
 
 type Redactor struct {
-	replacer *strings.Replacer
+	delegate secrets.Redactor
 }
 
-func NewRedactor(secrets map[string]string) Redactor {
-	unique := make(map[string]struct{}, len(secrets))
-	values := make([]string, 0, len(secrets))
-	for _, secret := range secrets {
-		if secret == "" {
-			continue
-		}
-		if _, exists := unique[secret]; exists {
-			continue
-		}
-		unique[secret] = struct{}{}
-		values = append(values, secret)
-	}
-	sort.Slice(values, func(i, j int) bool {
-		if len(values[i]) == len(values[j]) {
-			return values[i] < values[j]
-		}
-		return len(values[i]) > len(values[j])
-	})
-	pairs := make([]string, 0, len(values)*2)
+func NewRedactor(values map[string]string) Redactor {
+	redactor := Redactor{delegate: secrets.NewRedactor()}
 	for _, secret := range values {
-		pairs = append(pairs, secret, RedactedMarker)
+		redactor.AddSecret([]byte(secret))
 	}
-	if len(pairs) == 0 {
-		return Redactor{}
+	return redactor
+}
+
+func (r Redactor) AddSecret(value []byte) {
+	if r.delegate != nil {
+		r.delegate.AddSecret(value)
 	}
-	return Redactor{replacer: strings.NewReplacer(pairs...)}
 }
 
 func (r Redactor) String(value string) string {
-	if r.replacer == nil {
+	if r.delegate == nil {
 		return value
 	}
-	return r.replacer.Replace(value)
+	return r.delegate.RedactString(value)
 }
 
 func (r Redactor) Value(value any) any {

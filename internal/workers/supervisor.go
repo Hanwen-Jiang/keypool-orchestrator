@@ -35,6 +35,7 @@ type DispatchInput struct {
 	Process          ProcessSpec
 	Request          contracts.JobRequest
 	SecretReferences map[string]secrets.Reference
+	RuntimeSecrets   map[string][]byte
 }
 
 type Supervisor struct {
