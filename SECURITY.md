@@ -22,6 +22,8 @@ inert examples or secret references.
 - Bind the REST API to loopback unless a separate authenticated network layer
   is in place.
 - Replace `deploy/fixture-api-token.txt` before any non-fixture deployment.
+- In Compose, keep the raw token mounted only by the network-disabled one-shot
+  initializer; `poold` reads the staged UID-1000 mode-`0400` copy.
 - Keep controller data, run artifacts, backups, and secret files owner-only.
 - Use `env://`, `file://`, `keyring://`, or `docker-secret://`; never persist a
   resolved value in profiles.

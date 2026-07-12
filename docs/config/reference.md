@@ -32,6 +32,11 @@ and the SQLite database. The system document contains only:
 All five pipeline values must be configured together. Both workers must pass
 `initialize` and `health` before `poold` reports ready.
 
+Compose resolves the controller token from
+`file:///var/run/keypool/secrets/api-token`. The network-disabled
+`keypool-secret-init` service stages `KEYPOOL_API_TOKEN_FILE` there before
+`poold` starts; the controller service does not mount `/run/secrets`.
+
 ## Worker process and test gates
 
 `poold` does not trust an inherited `KEYPOOL_ENABLE_LIVE_WORKERS` value. It

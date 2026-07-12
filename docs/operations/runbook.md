@@ -4,13 +4,17 @@
 
 ```bash
 docker compose up -d --wait
-docker compose ps
+docker compose ps -a
 docker compose exec poold poolctl health --url http://127.0.0.1:8080
 ```
 
 `poold` performs database recovery and probes both workers before starting the
 REST listener. `/healthz` indicates process health; `/readyz` indicates API
 readiness. A failed worker preflight prevents a ready status.
+
+The expected steady state is `keypool-secret-init` at `Exited (0)` and `poold`
+healthy. The initializer has no network and is the only service that mounts the
+raw Docker secret; `poold` reads its mode-`0400` staged copy from the run volume.
 
 ## Enable guarded GitHub and mail workers
 

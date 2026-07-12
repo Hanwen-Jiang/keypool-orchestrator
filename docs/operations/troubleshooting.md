@@ -95,6 +95,13 @@ must set `KEYPOOL_API_TOKEN_FILE` before container creation. Recreate the
 container after changing a Docker secret; changing the source file does not
 replace an already mounted secret in every runtime.
 
+Compose stages the source through `keypool-secret-init` because local/rootless
+Compose does not reliably honor secret ownership metadata. Check
+`docker compose ps -a` and `docker compose logs keypool-secret-init`; the
+initializer must exit `0`. The long-running `poold` service does not mount the
+raw secret and requires `/var/run/keypool/secrets/api-token` to be owned by UID
+1000 with mode `0400`.
+
 ## `poolctl` uses the wrong database
 
 Inside the image, `KEYPOOL_DATA_DIR=/var/lib/keypool` is the default. Outside

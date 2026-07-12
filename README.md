@@ -19,6 +19,12 @@ The default Compose configuration binds to `127.0.0.1`, uses an explicitly
 inert fixture API token, runs as a non-root user, and keeps application files
 read-only.
 
+Compose first runs the network-disabled `keypool-secret-init` one-shot service.
+It stages the Docker secret atomically into the shared run volume as
+`1000:1000` with mode `0400`; the long-running `poold` container never mounts
+the raw secret. `docker compose ps -a` should show the initializer as
+`Exited (0)` and `poold` as healthy.
+
 ```bash
 docker compose up -d --build --wait
 docker compose exec poold poolctl init --non-interactive --fixture
@@ -69,8 +75,9 @@ docker compose down -v
 ```
 
 The checked-in token is only for loopback fixture use. Before exposing the
-controller, create an owner-only random token file and set
-`KEYPOOL_API_TOKEN_FILE` in a local `.env` file. Do not commit that file.
+controller, create an owner-only random token file, set
+`KEYPOOL_API_TOKEN_FILE` in a local `.env` file, and recreate the Compose
+project so the initializer stages the replacement. Do not commit that file.
 
 ## Guarded live workers
 

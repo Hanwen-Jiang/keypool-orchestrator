@@ -36,7 +36,9 @@ COPY --from=go-build /usr/local/go /usr/local/go
 COPY --from=go-build /go/pkg/mod /go/pkg/mod
 COPY --from=go-build /out /app/bin
 COPY --from=python-build /wheelhouse /wheelhouse
-RUN python3 -m pip install --break-system-packages --no-cache-dir --no-index --find-links /wheelhouse 'pip==26.1.2' keypool-compatibility-worker \
+RUN python3 -m pip install --break-system-packages --no-cache-dir --no-index --find-links /wheelhouse --ignore-installed 'pip==26.1.2' \
+    && python3 -m pip install --break-system-packages --no-cache-dir --no-index --find-links /wheelhouse keypool-compatibility-worker \
+    && python3 -m pip --version | grep -F 'pip 26.1.2 ' \
     && rm -rf /wheelhouse
 COPY --from=node-build /build/worker/node_modules /app/repository/workers/github-node/node_modules
 COPY go.mod go.sum Makefile /app/repository/
@@ -73,6 +75,5 @@ ENV PATH=/app/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
     KEYPOOL_COMPATIBILITY_WORKER_COMMAND=/usr/local/bin/worker-entrypoint-compatibility
 USER 1000:1000
 EXPOSE 8080
-VOLUME ["/var/lib/keypool", "/var/run/keypool"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=5 CMD poolctl health --url http://127.0.0.1:8080
 ENTRYPOINT ["/app/bin/container-entrypoint"]

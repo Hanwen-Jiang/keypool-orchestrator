@@ -2,7 +2,7 @@
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
 **Current phase:** distribution runtime and publication gates.
-**Last updated:** 2026-07-12.
+**Last updated:** 2026-07-13.
 
 ## Decisions
 
@@ -41,7 +41,7 @@
 - Confirmed guided profiles compile deterministic schedules by immutable revision, purpose, site target, and policy, then commit the new revision and full schedule batch in one transaction. Site pool-demand schedules keep the acquisition site separate from the inventory sink; GitHub production uses an independent stock target/job and random-window production stops at configured usable stock. Dynamic REST triggers require an exact enabled schedule before job creation.
 - Worker-owned resources are controller-persisted with create/update/quarantine/release semantics, owner-only artifact containment, immutable creation provenance, active inventory, and atomic lease selection. GitHub production and OAuth consumption are independent jobs/triggers, but live consumption derives the exact session identity from the same immutable profile revision and `sourceIdentityRef` used by production.
 - Worker event sequences are local to one worker process; the controller records them under an attempt-global sequence and retains the worker sequence in sanitized payload evidence. A claimed OTP binds its owner-only material reference to the resource so restart recovery skips mailbox polling and resumes at site execution.
-- Docker Compose uses an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images support native `poold` through `docker run --rm -i` worker commands.
+- Docker Compose uses an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. A network-disabled one-shot initializer atomically stages the raw Docker API secret as a UID-1000 mode-`0400` run-volume file before the non-root controller starts; `poold` never mounts the raw secret. Separate worker images support native `poold` through `docker run --rm -i` worker commands.
 - Managed LLM adapters snapshot validated configuration, reject canonical header conflicts, resolve API keys and secret headers for each request, clone caller HTTP clients with redirect following disabled, bound request/response bodies and time, dynamically redact reflected values, and map one proposal response schema through OpenAI-compatible, Anthropic, Gemini, or declarative custom HTTP protocols.
 - Managed-AI and Prompt-Pack modes prepare one immutable `ProposalRequest` snapshot. Raw evidence appears only in explicitly labeled `untrusted-data` envelopes; the shared draft parser binds request/task/subject identity, exact evidence hashes, trusted tests/acceptance, content-addressed artifacts, and controller-selected relative artifact roots.
 - Production Managed-AI is an explicit one-shot `poolctl proposal managed` workflow. It loads only the requested immutable profile revision and matching installed LLM manifest, derives one artifact root from subject kind/ID/version, runs the same registry verification lifecycle as MCP without an automatic live probe, and installs only when `--install`, `--confirm-install`, and a valid approval ID are all present.
@@ -266,7 +266,8 @@
 
 ### Phase 7: distribution and publication readiness
 
-- [ ] A Docker-capable host proves `docker compose config/build/up`, controller readiness with both workers healthy, and all three fixture jobs end to end.
+- [x] A dedicated Lima Docker host proves `docker compose config/build/up`, controller readiness with both workers healthy, and all three fixture jobs end to end; exact evidence is recorded in `docs/audit/2026-07-13-docker-compose-runtime-smoke.md`.
+- [x] Fresh Phase 7 verification: the final `docker compose build --no-cache` produces manifest list `sha256:4dd528f67a8a89e42eb17c791b77ef461476adf4ea7052a37e2b97f204a3944f`; a clean-volume startup leaves the network-disabled secret initializer at `Exited (0)` and the non-root controller healthy; all three fixture jobs succeed with two normalized credentials, two delivered outbox rows, two mode-`0600` local records/markers, and zero active leases. `make verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass; Node reports 105/105, Python 120/120, all Go and protocol suites pass, dependency audits report no known vulnerabilities, and working-tree plus history scans report `findings=0`.
 - [x] Local distribution contracts prove non-root/read-only container definitions, worker health entrypoints, writable data/run boundaries, API readiness, bounded graceful shutdown, and native worker-container wrappers.
 - [x] A new user can initialize three runnable fixture profiles without source edits; both protocols complete through the same local outbox in the native integration gate.
 - [x] CI covers format, lint, unit/race, contracts, schemas, secret scan, dependency audit, container images, and explicit live-test gating.
@@ -275,10 +276,10 @@
 
 ## Current Blockers and Constraints
 
-- Docker CLI is not installed on this machine. Dockerfiles/Compose can be implemented and statically inspected, but the final `docker compose up` gate requires a Docker-capable environment.
+- The Docker runtime gate is closed on the dedicated `keypool-docker` Lima VM; the source repository remains mounted read-only and the user's unrelated `netlab` VM was not modified.
 - The repository's isolated `.venv` has the declared compatibility dependencies, including `curl_cffi 0.15.0`; the read-only source trees remain unmodified and are never used as runtime environments.
 - Project GitHub organization/module publication path and software license are not yet user-approved. Local implementation can proceed without either publication decision.
 
 ## Exact Next Task
 
-On a Docker-capable host, run `docker compose config/build/up`, verify controller and both worker readiness, and replay the three fixture jobs end to end. Then record the owner-selected license and final GitHub organization/module publication path; no local implementation gap remains ahead of those external decisions.
+Obtain the owner-selected software license and final GitHub organization/module publication path. Apply those publication decisions, rerun the release gate, and only then prepare the first GitHub publication; no local implementation or runtime gap remains ahead of those decisions.

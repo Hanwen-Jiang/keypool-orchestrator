@@ -4,6 +4,9 @@
 
 ```mermaid
 flowchart LR
+  DS["Docker secret"] --> SI["Network-disabled secret init"]
+  SI --> RV["Owner-only run volume"]
+  RV --> D["poold"]
   CLI["poolctl"] --> DB[(SQLite)]
   API["Authenticated REST API"] --> D["poold"]
   D --> DB
@@ -23,6 +26,13 @@ flowchart LR
 `poold` is the sole owner of persistent orchestration state. Workers are
 short-lived capability processes and never own SQLite, schedules, global
 configuration, or final uploads.
+
+Local Compose implementations do not reliably apply secret `uid`, `gid`, or
+`mode` metadata. The one-shot initializer is therefore the only service that
+mounts the raw API token. It has no network, a read-only root filesystem, and
+only the capabilities required to atomically install a `1000:1000` mode-`0400`
+copy into the run volume. `poold` remains non-root and sees only that staged
+file.
 
 ## Worker process gate
 

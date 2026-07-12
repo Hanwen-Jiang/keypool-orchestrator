@@ -22,19 +22,31 @@ type composeDocument struct {
 }
 
 type composeService struct {
-	Build           map[string]any    `json:"build"`
-	User            string            `json:"user"`
-	ReadOnly        bool              `json:"read_only"`
-	Init            bool              `json:"init"`
-	Environment     map[string]string `json:"environment"`
-	Ports           []string          `json:"ports"`
-	Volumes         []string          `json:"volumes"`
-	Tmpfs           []string          `json:"tmpfs"`
-	Secrets         []map[string]any  `json:"secrets"`
-	Healthcheck     composeHealth     `json:"healthcheck"`
-	StopGracePeriod string            `json:"stop_grace_period"`
-	SecurityOpt     []string          `json:"security_opt"`
-	CapDrop         []string          `json:"cap_drop"`
+	Image           string                       `json:"image"`
+	PullPolicy      string                       `json:"pull_policy"`
+	Build           map[string]any               `json:"build"`
+	User            string                       `json:"user"`
+	ReadOnly        bool                         `json:"read_only"`
+	Init            bool                         `json:"init"`
+	Entrypoint      []string                     `json:"entrypoint"`
+	Command         []string                     `json:"command"`
+	DependsOn       map[string]composeDependency `json:"depends_on"`
+	Restart         string                       `json:"restart"`
+	NetworkMode     string                       `json:"network_mode"`
+	Environment     map[string]string            `json:"environment"`
+	Ports           []string                     `json:"ports"`
+	Volumes         []string                     `json:"volumes"`
+	Tmpfs           []string                     `json:"tmpfs"`
+	Secrets         []map[string]any             `json:"secrets"`
+	Healthcheck     composeHealth                `json:"healthcheck"`
+	StopGracePeriod string                       `json:"stop_grace_period"`
+	SecurityOpt     []string                     `json:"security_opt"`
+	CapDrop         []string                     `json:"cap_drop"`
+	CapAdd          []string                     `json:"cap_add"`
+}
+
+type composeDependency struct {
+	Condition string `json:"condition"`
 }
 
 type composeHealth struct {
@@ -105,7 +117,15 @@ func TestControllerBuildStageIncludesEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
+func TestControllerImageLeavesPersistentMountsToRuntime(t *testing.T) {
+	root := repositoryRoot(t)
+	dockerfile := readFile(t, filepath.Join(root, "Dockerfile"))
+	if strings.Contains(dockerfile, "\nVOLUME ") {
+		t.Fatal("controller image declares implicit volumes that create anonymous mounts for one-shot services")
+	}
+}
+
+func TestComposeRunsRestrictedBundledControllerWithSecretInit(t *testing.T) {
 	root := repositoryRoot(t)
 	encoded := []byte(readFile(t, filepath.Join(root, "docker-compose.yml")))
 	var document composeDocument
@@ -114,7 +134,7 @@ func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 	if err := decoder.Decode(&document); err != nil {
 		t.Fatalf("parse docker-compose.yml as structured JSON/YAML: %v", err)
 	}
-	if document.Name != "keypool-orchestrator" || len(document.Services) != 1 {
+	if document.Name != "keypool-orchestrator" || len(document.Services) != 2 {
 		t.Fatalf("compose name=%q services=%v", document.Name, sortedKeys(document.Services))
 	}
 	service, exists := document.Services["poold"]
@@ -124,6 +144,10 @@ func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 	if service.User == "" || service.User == "root" || strings.HasPrefix(service.User, "0:") ||
 		!service.ReadOnly || !service.Init {
 		t.Fatalf("poold runtime user=%q readOnly=%t init=%t", service.User, service.ReadOnly, service.Init)
+	}
+	dependency, exists := service.DependsOn["keypool-secret-init"]
+	if !exists || dependency.Condition != "service_completed_successfully" {
+		t.Fatalf("poold secret initialization dependency=%#v", service.DependsOn)
 	}
 	for _, want := range []string{
 		"keypool-data:/var/lib/keypool",
@@ -163,8 +187,36 @@ func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 		t.Error("compose omits keypool-run volume")
 	}
 	secret, exists := document.Secrets["keypool-api-token"]
-	if !exists || secret.File == "" || len(service.Secrets) != 1 {
-		t.Fatalf("compose API secret=%#v serviceSecrets=%#v", secret, service.Secrets)
+	if !exists || secret.File == "" || len(service.Secrets) != 0 {
+		t.Fatalf("compose API secret=%#v pooldSecrets=%#v", secret, service.Secrets)
+	}
+	initializer, exists := document.Services["keypool-secret-init"]
+	if !exists {
+		t.Fatal("compose omits keypool-secret-init")
+	}
+	if initializer.Image == "" || initializer.Image != service.Image || initializer.PullPolicy != "never" ||
+		initializer.User != "0:0" || !initializer.ReadOnly || initializer.Restart != "no" {
+		t.Fatalf("secret initializer image=%q pull=%q user=%q readOnly=%t restart=%q",
+			initializer.Image, initializer.PullPolicy, initializer.User, initializer.ReadOnly, initializer.Restart)
+	}
+	if initializer.NetworkMode != "none" {
+		t.Fatalf("secret initializer network mode=%q want none", initializer.NetworkMode)
+	}
+	if len(initializer.Volumes) != 1 ||
+		!containsString(initializer.Volumes, "keypool-run:/var/run/keypool") || len(initializer.Secrets) != 1 {
+		t.Fatalf("secret initializer volumes=%v secrets=%#v", initializer.Volumes, initializer.Secrets)
+	}
+	if !containsString(initializer.CapDrop, "ALL") ||
+		!containsString(initializer.CapAdd, "CHOWN") || !containsString(initializer.CapAdd, "DAC_OVERRIDE") ||
+		!containsString(initializer.CapAdd, "FOWNER") ||
+		!containsString(initializer.SecurityOpt, "no-new-privileges:true") {
+		t.Fatalf("secret initializer capDrop=%v capAdd=%v securityOpt=%v",
+			initializer.CapDrop, initializer.CapAdd, initializer.SecurityOpt)
+	}
+	command := strings.Join(initializer.Command, " ")
+	if !strings.Contains(command, "install -o 1000 -g 1000 -m 0400") ||
+		!strings.Contains(command, "mv -f") || len(initializer.Entrypoint) < 2 {
+		t.Fatalf("secret initializer entrypoint=%v command=%q", initializer.Entrypoint, command)
 	}
 }
 
@@ -444,6 +496,23 @@ func TestDistributionPinsPatchedPythonInstaller(t *testing.T) {
 		if !strings.Contains(content, requirement) {
 			t.Errorf("%s does not pin patched Python installer %s", relative, requirement)
 		}
+	}
+}
+
+func TestBundledRuntimeBootstrapsPinnedPipWithoutUninstallingSystemPackage(t *testing.T) {
+	root := repositoryRoot(t)
+	dockerfile := readFile(t, filepath.Join(root, "Dockerfile"))
+
+	bootstrap := "--ignore-installed 'pip==26.1.2'"
+	workerInstall := "--find-links /wheelhouse keypool-compatibility-worker"
+	versionCheck := "python3 -m pip --version | grep -F 'pip 26.1.2 '"
+	for _, token := range []string{bootstrap, workerInstall, versionCheck} {
+		if !strings.Contains(dockerfile, token) {
+			t.Errorf("bundled runtime pip bootstrap omits %q", token)
+		}
+	}
+	if strings.Index(dockerfile, bootstrap) > strings.Index(dockerfile, workerInstall) {
+		t.Error("bundled runtime installs worker wheels before bootstrapping patched pip")
 	}
 }
 

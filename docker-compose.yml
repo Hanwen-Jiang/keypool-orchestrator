@@ -2,6 +2,7 @@
   "name": "keypool-orchestrator",
   "services": {
     "poold": {
+      "image": "${KEYPOOL_IMAGE:-keypool-orchestrator:local}",
       "build": {
         "context": ".",
         "dockerfile": "Dockerfile"
@@ -9,8 +10,13 @@
       "user": "1000:1000",
       "read_only": true,
       "init": true,
+      "depends_on": {
+        "keypool-secret-init": {
+          "condition": "service_completed_successfully"
+        }
+      },
       "environment": {
-        "KEYPOOL_API_TOKEN_REF": "file:///run/secrets/keypool-api-token",
+        "KEYPOOL_API_TOKEN_REF": "file:///var/run/keypool/secrets/api-token",
         "KEYPOOL_COMPATIBILITY_WORKER_COMMAND": "/usr/local/bin/worker-entrypoint-compatibility",
         "KEYPOOL_DATA_DIR": "/var/lib/keypool",
         "KEYPOOL_ENABLE_LIVE_WORKERS": "${KEYPOOL_ENABLE_LIVE_WORKERS:-0}",
@@ -28,13 +34,6 @@
       ],
       "tmpfs": [
         "/tmp:rw,noexec,nosuid,size=256m"
-      ],
-      "secrets": [
-        {
-          "source": "keypool-api-token",
-          "target": "keypool-api-token",
-          "mode": 256
-        }
       ],
       "healthcheck": {
         "test": [
@@ -55,6 +54,42 @@
       ],
       "cap_drop": [
         "ALL"
+      ]
+    },
+    "keypool-secret-init": {
+      "image": "${KEYPOOL_IMAGE:-keypool-orchestrator:local}",
+      "pull_policy": "never",
+      "user": "0:0",
+      "read_only": true,
+      "entrypoint": [
+        "/bin/sh",
+        "-eu",
+        "-c"
+      ],
+      "command": [
+        "test -s /run/secrets/keypool-api-token && install -d -o 1000 -g 1000 -m 0700 /var/run/keypool/secrets && install -o 1000 -g 1000 -m 0400 /run/secrets/keypool-api-token /var/run/keypool/secrets/.api-token.next && mv -f /var/run/keypool/secrets/.api-token.next /var/run/keypool/secrets/api-token"
+      ],
+      "volumes": [
+        "keypool-run:/var/run/keypool"
+      ],
+      "secrets": [
+        {
+          "source": "keypool-api-token",
+          "target": "keypool-api-token"
+        }
+      ],
+      "network_mode": "none",
+      "restart": "no",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER"
       ]
     }
   },
