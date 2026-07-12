@@ -59,9 +59,10 @@ RUN install -d -o 1000 -g 1000 -m 0700 /var/lib/keypool /var/run/keypool \
     && chmod -R go-w /app /go \
     && chmod 0555 /app/bin/* /usr/local/bin/worker-entrypoint-github /usr/local/bin/worker-entrypoint-compatibility
 ENV PATH=/app/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
-	GOPATH=/go \
-	GOCACHE=/tmp/go-build \
-	NODE_ENV=production \
+    GOPATH=/go \
+    GOCACHE=/tmp/go-build \
+    NODE_ENV=production \
+    KEYPOOL_ENABLE_LIVE_WORKERS=0 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     KEYPOOL_APP_ROOT=/app/repository \

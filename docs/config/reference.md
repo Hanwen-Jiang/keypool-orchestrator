@@ -25,11 +25,44 @@ and the SQLite database. The system document contains only:
 | `--fixture-root` | pipeline | Sanitized fixture root |
 | `--github-worker` | pipeline | Absolute executable worker path |
 | `--compatibility-worker` | pipeline | Absolute executable worker path |
+| `--enable-live-workers` | no | Set implemented worker modes to live-capable after dependency readiness; requires pipeline configuration |
 | `--poll-interval` | no | Queued-job polling interval, default `500ms` |
 | `--recover-only` | no | Recover persisted state and exit |
 
 All five pipeline values must be configured together. Both workers must pass
 `initialize` and `health` before `poold` reports ready.
+
+## Worker process and test gates
+
+`poold` does not trust an inherited `KEYPOOL_ENABLE_LIVE_WORKERS` value. It
+sets the variable to `0` in both child process environments unless the
+`--enable-live-workers` flag is present, in which case it sets exactly `1`.
+The Compose entrypoint exposes this as
+`KEYPOOL_ENABLE_LIVE_WORKERS=${KEYPOOL_ENABLE_LIVE_WORKERS:-0}` and maps only
+the exact value `1`; values such as `true`, `yes`, or `01` remain disabled.
+The separate GitHub worker container wrapper applies the same normalization.
+
+GitHub health in the `poold` startup document has this closed projection:
+
+```json
+{
+  "status": "healthy",
+  "enabledModes": ["fixture"],
+  "readinessReason": "disabled"
+}
+```
+
+When the locked Playwright package and executable Chromium are ready under the
+explicit gate, `enabledModes` is `["fixture", "live"]` and
+`readinessReason` is `ready`. Fixed non-ready reasons include
+`playwright_unavailable`, `playwright_version_mismatch`,
+`chromium_unavailable`, and `chromium_not_executable`. Paths and arbitrary
+health values are never projected.
+
+This setting is not a live-test authorization. `make test-live` independently
+requires exact `KEYPOOL_ENABLE_LIVE_TESTS=1` and non-empty
+`KEYPOOL_LIVE_TEST_RESOURCES`. Neither test variable changes worker modes, and
+the production flag cannot satisfy either test guard.
 
 ## Secret references
 
@@ -277,6 +310,20 @@ becomes a fallback after browser mutation begins. Browser configuration is a
 closed allowlist and cannot provide executable paths, command arguments,
 environment variables, profile directories, origins, URLs, scripts, or
 JavaScript.
+
+The worker process gate must advertise `live` before this shape can dispatch.
+The controller then reserves the identity and leases the exact mailbox and
+optional proxy. OTP is delayed until the browser requests it through the
+attempt-local broker; the worker cannot poll mail directly. The current
+production `poold` composition supplies no live API/IMAP/POP OTP provider, so
+live production and refresh return a typed failure before browser mutation
+until that transport is added.
+
+Live worker lifecycle results may create or update active material, retain a
+login-required session, or quarantine suspension. The controller applies the
+closed resource update before typed terminal policy. A manual challenge is
+persisted as `worker.manual-required`; it is not a stale-option wizard repair.
+Fixture and live fields remain disjoint, and there is no live-to-fixture fallback.
 
 OAuth consumption remains fixture-only and uses this separate closed shape:
 

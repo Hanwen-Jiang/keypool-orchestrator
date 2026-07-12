@@ -13,6 +13,51 @@ docker compose run --rm poold worker-entrypoint-compatibility health
 Check that the data/run volumes are writable by UID/GID `1000:1000`, while the
 application filesystem remains read-only.
 
+## GitHub live mode is not advertised
+
+Read the GitHub worker `enabledModes` and `readinessReason` in the first `poold`
+status document. Native startup requires `--enable-live-workers`; Compose
+requires exact `KEYPOOL_ENABLE_LIVE_WORKERS=1` and service recreation. Values
+such as `true` do not enable it. `disabled` means the process gate is off;
+`playwright_version_mismatch` requires the locked package;
+`chromium_unavailable` or `chromium_not_executable` requires a regular
+executable browser in the worker runtime. Browser paths are intentionally not
+reported.
+
+`KEYPOOL_ENABLE_LIVE_TESTS` does not enable a production worker, and
+`KEYPOOL_ENABLE_LIVE_WORKERS` cannot authorize `make test-live`.
+
+## Live GitHub production stops at OTP
+
+The current daemon has no production live API/IMAP/POP OTP provider. A live
+produce or refresh job must fail closed at provider composition; it must not
+fall back to fixture OTP, direct mailbox access, or an early OTP fetch. Keep the
+identity reservation and mailbox lease evidence intact, then add only a
+fixture-proven compatibility transport behind the controller broker.
+
+## Run is paused for worker manual action
+
+`worker.manual-required` identifies a worker/operator checkpoint, not a stale
+configuration wizard node. `poolctl run resume` deliberately leaves it paused
+and prints only the safe checkpoint name. Do not edit `checkpoint_json` or force
+the job to preflight. A task-specific resume adapter must validate the external
+action before clearing this state.
+
+## Required proxy fails
+
+A required proxy never falls back to direct access. Verify the exact proxy
+resource ID, transient secret reference, active lease, TTL, and stored session
+affinity. For an optional policy, the controller must decide a complete proxy
+pair or direct mode before browser mutation; changing the path after failure is
+not supported.
+
+## GitHub session is quarantined
+
+Suspension and explicit quarantine updates are persisted before terminal error
+policy. Do not relabel the row as active. Inspect safe lifecycle reason codes,
+replace or rotate the underlying identity only through a new controlled job,
+and keep owner-only session material out of diagnostics.
+
 ## API authentication fails
 
 The Compose default reads `deploy/fixture-api-token.txt`. A custom deployment

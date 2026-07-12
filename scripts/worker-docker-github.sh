@@ -15,6 +15,10 @@ esac
 
 image=${KEYPOOL_GITHUB_WORKER_IMAGE:-keypool-orchestrator/github-worker:local}
 network=${KEYPOOL_WORKER_NETWORK:-none}
+live_workers=0
+if [ "${KEYPOOL_ENABLE_LIVE_WORKERS:-0}" = "1" ]; then
+  live_workers=1
+fi
 
 exec docker run --rm -i \
   --read-only \
@@ -22,5 +26,6 @@ exec docker run --rm -i \
   --user "$(id -u):$(id -g)" \
   --network "$network" \
   --env HOME=/tmp \
+  --env "KEYPOOL_ENABLE_LIVE_WORKERS=$live_workers" \
   --mount "type=bind,src=$KEYPOOL_RUN_ROOT,dst=$KEYPOOL_RUN_ROOT" \
   "$image" stdio

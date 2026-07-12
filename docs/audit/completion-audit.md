@@ -45,6 +45,25 @@ that `poolctl`, `poold`, or `poolmcp` composes that package for a new user.
 | Final GitHub organization/module path | Requires owner decision |
 | Software license | Requires owner decision; no `LICENSE` exists |
 
+## Post-audit Live Worker Update
+
+This section records implementation after audited commit `b190fe7`; it does not
+rewrite the historical findings above. The live ledger and fresh command output
+remain in `docs/progress.md`.
+
+- Node now implements Playwright-backed live GitHub session production,
+  verification, and refresh behind `poold --enable-live-workers`, exact child
+  environment override, locked dependency/browser readiness, controller-owned
+  identity/mailbox/session/proxy leases, delayed OTP brokerage, and closed
+  resource lifecycle updates.
+- The default process and all container paths remain fixture-only. Compose and
+  the separate worker wrapper map only exact
+  `KEYPOOL_ENABLE_LIVE_WORKERS=1`; live-test authorization remains independent.
+- `site.oauth.consume` remains fixture-only. Production `poold` still lacks a
+  live API/IMAP/POP OTP transport, supervised local solver, Go proxy provider
+  runtime, and Any2API sink family. Docker build/up smoke is also still an
+  external gate on this host.
+
 ## Execution Order
 
 1. Wire the existing schema-driven wizard into `poolctl profile create`, with

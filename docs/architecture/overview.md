@@ -23,6 +23,22 @@ flowchart LR
 short-lived capability processes and never own SQLite, schedules, global
 configuration, or final uploads.
 
+## Worker process gate
+
+Production worker capability has a separate process gate. `poold` always
+overrides inherited child state with `KEYPOOL_ENABLE_LIVE_WORKERS=0`; only
+`--enable-live-workers` changes the child value to `1`. The all-in-one
+container entrypoint and the separate GitHub worker wrapper normalize the same
+boundary and map only exact `1`. Live-test authorization uses different
+variables and cannot change this process gate.
+
+The GitHub worker snapshots readiness before protocol negotiation. `poold`
+projects only `status`, closed `enabledModes`, and a fixed
+`readinessReason`; arbitrary health details and browser paths do not cross the
+controller status boundary. The default remains fixture-capable even when a
+live dependency is unavailable, but a live-mode request is rejected before
+browser construction unless `live` was advertised.
+
 ## Job flow
 
 1. CLI, REST, or a schedule selects an immutable profile revision.
@@ -52,6 +68,28 @@ reusable session resource. `site.oauth.consume` leases an existing active
 session and emits a site credential. Consumption does not silently create
 unbounded GitHub accounts.
 
+## Live GitHub composition
+
+Live production, verification, and refresh retain controller ownership of
+identity reservations, mailbox/session/proxy leases, secret resolution, and
+resource persistence. The worker receives exact leases and never selects from
+a global pool. Registration and refresh request delayed OTP only after the
+browser reaches the corresponding input; an attempt-local single-use broker
+then invokes the selected controller provider. `poold` does not yet compose a
+live API/IMAP/POP provider, so those operations fail closed before browser
+dispatch until that transport is implemented.
+
+Proxy policy is decided before mutation. `direct` has no proxy fields;
+`optional` receives either one complete pair or a prior direct decision; and
+`required` must receive the exact leased resource plus transient URL. There is
+no direct fallback after a proxy failure.
+
+Validated create/update/quarantine resource updates are committed before the
+terminal worker result is classified. Verification can retain an active
+session, mark login required, or quarantine suspension. Production/refresh
+retain strict proxy affinity and replace owner-only material only on a valid
+active result. `site.oauth.consume` remains fixture-only in this milestone.
+
 ## Persistence boundaries
 
 SQLite stores immutable profile revisions, defaults, jobs, attempts, ordered
@@ -71,6 +109,12 @@ Network failures use bounded retries. Stale configuration pauses at the exact
 wizard node before worker mutation; the checkpoint stores the validated live
 snapshot and immutable/run identities needed for compare-and-swap repair.
 Manual work is resumable. Terminal attempts are immutable.
+
+Persisted checkpoints use a versioned envelope. `wizard.stale-option` is the
+only kind routed into one-node configuration repair;
+`worker.manual-required` remains an operator checkpoint and is never decoded
+as wizard data. Transient task failures use bounded new attempts, while worker
+process/transport interruption remains nonterminal for restart recovery.
 
 ## AI and extension boundary
 

@@ -168,6 +168,124 @@ func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 	}
 }
 
+func TestContainerLiveWorkerGateDefaultsOffAndMapsOnlyExactOne(t *testing.T) {
+	root := repositoryRoot(t)
+	encoded := []byte(readFile(t, filepath.Join(root, "docker-compose.yml")))
+	var document composeDocument
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		t.Fatalf("decode Compose live-worker gate: %v", err)
+	}
+	if got := document.Services["poold"].Environment["KEYPOOL_ENABLE_LIVE_WORKERS"]; got != "${KEYPOOL_ENABLE_LIVE_WORKERS:-0}" {
+		t.Fatalf("Compose live-worker gate=%q", got)
+	}
+	for _, relative := range []string{"Dockerfile", "workers/github-node/Dockerfile"} {
+		content := readFile(t, filepath.Join(root, filepath.FromSlash(relative)))
+		if !strings.Contains(content, "KEYPOOL_ENABLE_LIVE_WORKERS=0") {
+			t.Errorf("%s does not default live workers off", relative)
+		}
+	}
+
+	source := readFile(t, filepath.Join(root, "scripts", "container-entrypoint.sh"))
+	temporary := t.TempDir()
+	capture := filepath.Join(temporary, "capture-poold.sh")
+	if err := os.WriteFile(capture, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatalf("write container poold capture: %v", err)
+	}
+	script := strings.ReplaceAll(source, "/app/bin/poold", capture)
+	entrypoint := filepath.Join(temporary, "container-entrypoint.sh")
+	if err := os.WriteFile(entrypoint, []byte(script), 0o700); err != nil {
+		t.Fatalf("write test container entrypoint: %v", err)
+	}
+	dataDirectory := filepath.Join(temporary, "data")
+	runDirectory := filepath.Join(temporary, "run")
+	if err := os.Mkdir(dataDirectory, 0o700); err != nil {
+		t.Fatalf("create entrypoint data directory: %v", err)
+	}
+	if err := os.Mkdir(runDirectory, 0o700); err != nil {
+		t.Fatalf("create entrypoint run directory: %v", err)
+	}
+	for _, test := range []struct {
+		value string
+		want  bool
+	}{
+		{value: "", want: false},
+		{value: "0", want: false},
+		{value: "true", want: false},
+		{value: "01", want: false},
+		{value: "1", want: true},
+	} {
+		t.Run("value_"+test.value, func(t *testing.T) {
+			command := exec.Command("sh", entrypoint)
+			command.Env = []string{
+				"PATH=" + os.Getenv("PATH"),
+				"KEYPOOL_DATA_DIR=" + dataDirectory,
+				"KEYPOOL_RUN_DIR=" + runDirectory,
+				"KEYPOOL_ENABLE_LIVE_WORKERS=" + test.value,
+			}
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run container entrypoint with %q: %v output=%s", test.value, err, output)
+			}
+			hasFlag := strings.Contains(string(output), "--enable-live-workers\n")
+			if hasFlag != test.want {
+				t.Fatalf("container live-worker value=%q output=%s want flag=%t", test.value, output, test.want)
+			}
+		})
+	}
+}
+
+func TestLiveWorkerFlagCannotAuthorizeLiveTests(t *testing.T) {
+	root := repositoryRoot(t)
+	command := exec.Command("make", "test-live")
+	command.Dir = root
+	command.Env = append(environmentWithout(
+		os.Environ(), "KEYPOOL_ENABLE_LIVE_TESTS", "KEYPOOL_LIVE_TEST_RESOURCES", "KEYPOOL_ENABLE_LIVE_WORKERS",
+	), "KEYPOOL_ENABLE_LIVE_WORKERS=1")
+	output, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "KEYPOOL_ENABLE_LIVE_TESTS=1") {
+		t.Fatalf("production live-worker flag authorized live tests: error=%v output=%s", err, output)
+	}
+}
+
+func TestContainerLiveWorkerGateReachesSeparateGitHubWorker(t *testing.T) {
+	root := repositoryRoot(t)
+	temporary := t.TempDir()
+	dockerCapture := filepath.Join(temporary, "docker")
+	if err := os.WriteFile(dockerCapture, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatalf("write Docker argument capture: %v", err)
+	}
+	runRoot := filepath.Join(temporary, "runs")
+	if err := os.Mkdir(runRoot, 0o700); err != nil {
+		t.Fatalf("create separate worker run root: %v", err)
+	}
+	entrypoint := filepath.Join(root, "scripts", "worker-docker-github.sh")
+	for _, test := range []struct {
+		value string
+		want  string
+	}{
+		{value: "", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
+		{value: "true", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
+		{value: "1", want: "KEYPOOL_ENABLE_LIVE_WORKERS=1"},
+	} {
+		t.Run("value_"+test.value, func(t *testing.T) {
+			command := exec.Command("sh", entrypoint)
+			command.Env = []string{
+				"PATH=" + temporary + ":" + os.Getenv("PATH"),
+				"KEYPOOL_RUN_ROOT=" + runRoot,
+				"KEYPOOL_ENABLE_LIVE_WORKERS=" + test.value,
+			}
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run separate worker wrapper with %q: %v output=%s", test.value, err, output)
+			}
+			if strings.Count(string(output), "KEYPOOL_ENABLE_LIVE_WORKERS=") != 1 ||
+				!strings.Contains(string(output), test.want+"\n") {
+				t.Fatalf("separate worker value=%q output=%s want %q", test.value, output, test.want)
+			}
+		})
+	}
+}
+
 func TestWorkerEntrypointsExposeHelpAndProtocolHealth(t *testing.T) {
 	root := repositoryRoot(t)
 	tests := []struct {
@@ -391,6 +509,48 @@ func TestDistributionIncludesQuickstartDocumentationAndAutomation(t *testing.T) 
 	}
 }
 
+func TestLiveWorkerOperatorDocumentationCoversGuardAndRuntimeBoundaries(t *testing.T) {
+	root := repositoryRoot(t)
+	requireDocumentationTokens(t, root, "README.md", []string{
+		"--enable-live-workers",
+		"KEYPOOL_ENABLE_LIVE_WORKERS=1",
+		"KEYPOOL_ENABLE_LIVE_TESTS",
+		"site.oauth.consume",
+		"fixture-only",
+	})
+	requireDocumentationTokens(t, root, "docs/architecture/overview.md", []string{
+		"process gate",
+		"delayed OTP",
+		"proxy",
+		"quarantine",
+	})
+	requireDocumentationTokens(t, root, "docs/config/reference.md", []string{
+		"--enable-live-workers",
+		"KEYPOOL_ENABLE_LIVE_WORKERS",
+		"enabledModes",
+		"readinessReason",
+		"no live-to-fixture fallback",
+	})
+	requireDocumentationTokens(t, root, "docs/operations/runbook.md", []string{
+		"delayed OTP",
+		"proxy",
+		"quarantine",
+		"worker.manual-required",
+		"diagnostic",
+	})
+	requireDocumentationTokens(t, root, "docs/operations/troubleshooting.md", []string{
+		"readinessReason",
+		"KEYPOOL_ENABLE_LIVE_WORKERS",
+		"manual",
+		"proxy",
+	})
+	requireDocumentationTokens(t, root, "docs/audit/completion-audit.md", []string{
+		"Post-audit",
+		"--enable-live-workers",
+		"live API/IMAP/POP",
+	})
+}
+
 func TestComposeDefaultSecretIsAnExistingInertFixture(t *testing.T) {
 	root := repositoryRoot(t)
 	encoded := []byte(readFile(t, filepath.Join(root, "docker-compose.yml")))
@@ -434,6 +594,16 @@ func readFile(t *testing.T, path string) string {
 	return string(content)
 }
 
+func requireDocumentationTokens(t *testing.T, root, relative string, tokens []string) {
+	t.Helper()
+	content := strings.ToLower(readFile(t, filepath.Join(root, filepath.FromSlash(relative))))
+	for _, token := range tokens {
+		if !strings.Contains(content, strings.ToLower(token)) {
+			t.Errorf("%s omits live-worker documentation %q", relative, token)
+		}
+	}
+}
+
 func hasNonRootUser(content string) bool {
 	for _, line := range strings.Split(content, "\n") {
 		fields := strings.Fields(line)
@@ -461,6 +631,24 @@ func containsPrefix(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func environmentWithout(values []string, names ...string) []string {
+	removed := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		removed[name] = struct{}{}
+	}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		name, _, found := strings.Cut(value, "=")
+		if !found {
+			continue
+		}
+		if _, drop := removed[name]; !drop {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func sortedKeys[V any](values map[string]V) []string {

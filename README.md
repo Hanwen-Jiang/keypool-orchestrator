@@ -72,6 +72,51 @@ The checked-in token is only for loopback fixture use. Before exposing the
 controller, create an owner-only random token file and set
 `KEYPOOL_API_TOKEN_FILE` in a local `.env` file. Do not commit that file.
 
+## Guarded live GitHub workers
+
+Worker processes are fixture-only by default. `poold` writes
+`KEYPOOL_ENABLE_LIVE_WORKERS=0` into every child environment even if its own
+environment inherited another value. Native deployments enable implemented
+live worker modes only with the explicit process flag:
+
+```bash
+build/poold --enable-live-workers [other poold options]
+```
+
+Compose maps only the exact value `1` to that flag. Recreate the controller
+after changing the value:
+
+```bash
+KEYPOOL_ENABLE_LIVE_WORKERS=1 docker compose up -d --build --force-recreate --wait
+docker compose logs poold
+```
+
+The startup JSON reports only each worker's status and, for GitHub, the closed
+`enabledModes` and `readinessReason` fields. It never reports a Chromium path
+or arbitrary worker health details. Live readiness additionally requires the
+locked Playwright version and an executable Chromium. No other environment
+value enables it.
+
+This process gate is separate from test authorization.
+`KEYPOOL_ENABLE_LIVE_TESTS=1` plus explicit disposable
+`KEYPOOL_LIVE_TEST_RESOURCES` is still required by `make test-live`; neither
+test setting enables production workers, and `--enable-live-workers` cannot
+authorize live tests.
+
+The live Node worker currently implements `github.session.produce`,
+`github.session.verify`, and `github.session.refresh`. It does not make
+`site.oauth.consume` live; that task remains fixture-only. Production `poold`
+also intentionally has no live API/IMAP/POP OTP provider yet, so live
+production/refresh fail closed at that controller resource boundary. Live
+profiles never fall back to fixture fields or direct mail access.
+
+Live execution requires a durable identity reservation, exact mailbox/session
+leases, transient email/password references, and an attempt-local delayed OTP
+broker. A configured proxy is passed as one exact resource/secret pair; a
+required proxy never falls back to direct access. Session lifecycle updates are
+persisted before terminal policy, including login-required and quarantine
+states. See the configuration reference and runbook before enabling this gate.
+
 ## Native controller
 
 Native users need Go 1.26.5 or later, Node 20 or later, Python 3.12, and the worker

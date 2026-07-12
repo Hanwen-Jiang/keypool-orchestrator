@@ -9,6 +9,7 @@ RUN npm ci --omit=dev --ignore-scripts
 FROM mcr.microsoft.com/playwright:v1.61.1-noble AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
+    KEYPOOL_ENABLE_LIVE_WORKERS=0 \
     KEYPOOL_APP_ROOT=/app
 COPY --from=node-dependencies /build/worker/node_modules /app/workers/github-node/node_modules
 COPY workers/github-node/package.json workers/github-node/package-lock.json /app/workers/github-node/

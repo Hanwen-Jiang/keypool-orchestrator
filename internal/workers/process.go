@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 type ProcessSpec struct {
@@ -38,7 +39,11 @@ func (OSProcessFactory) Start(ctx context.Context, spec ProcessSpec) (Process, e
 	}
 	command := exec.Command(spec.Command, spec.Arguments...)
 	command.Dir = spec.Directory
-	command.Env = append(os.Environ(), spec.Env...)
+	environment, err := mergeProcessEnvironment(os.Environ(), spec.Env)
+	if err != nil {
+		return nil, fmt.Errorf("prepare worker environment: %w", err)
+	}
+	command.Env = environment
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("create worker stdin: %w", err)
@@ -66,6 +71,53 @@ func (OSProcessFactory) Start(ctx context.Context, spec ProcessSpec) (Process, e
 		stdout:  stdout,
 		stderr:  stderr,
 	}, nil
+}
+
+func mergeProcessEnvironment(inherited, overrides []string) ([]string, error) {
+	overrideValues := make(map[string]string, len(overrides))
+	overrideOrder := make([]string, 0, len(overrides))
+	for _, entry := range overrides {
+		name, err := processEnvironmentName(entry)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := overrideValues[name]; !exists {
+			overrideOrder = append(overrideOrder, name)
+		}
+		overrideValues[name] = entry
+	}
+
+	result := make([]string, 0, len(inherited)+len(overrideOrder))
+	seen := make(map[string]struct{}, len(inherited)+len(overrideOrder))
+	for _, entry := range inherited {
+		name, err := processEnvironmentName(entry)
+		if err != nil {
+			return nil, err
+		}
+		if _, overridden := overrideValues[name]; overridden {
+			continue
+		}
+		if _, duplicate := seen[name]; duplicate {
+			continue
+		}
+		seen[name] = struct{}{}
+		result = append(result, entry)
+	}
+	for _, name := range overrideOrder {
+		result = append(result, overrideValues[name])
+	}
+	return result, nil
+}
+
+func processEnvironmentName(entry string) (string, error) {
+	if entry == "" || strings.IndexByte(entry, 0) >= 0 {
+		return "", fmt.Errorf("worker environment entry is invalid")
+	}
+	name, _, found := strings.Cut(entry, "=")
+	if !found || name == "" {
+		return "", fmt.Errorf("worker environment entry is invalid")
+	}
+	return name, nil
 }
 
 type osProcess struct {

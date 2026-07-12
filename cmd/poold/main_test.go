@@ -23,6 +23,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -67,6 +68,104 @@ func TestRunRequiresDatabasePath(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "database") {
 		t.Fatalf("missing database error=%q", stderr.String())
+	}
+}
+
+func TestLiveWorkerProcessEnvironmentIsAlwaysExplicit(t *testing.T) {
+	t.Setenv("KEYPOOL_ENABLE_LIVE_WORKERS", "1")
+	t.Setenv("KEYPOOL_ENABLE_LIVE_TESTS", "1")
+
+	fixture := controllerWorkerSpec("/fixture/worker", "/fixture/repository", false)
+	live := controllerWorkerSpec("/fixture/worker", "/fixture/repository", true)
+	if !reflect.DeepEqual(fixture.Env, []string{"KEYPOOL_ENABLE_LIVE_WORKERS=0"}) {
+		t.Fatalf("default worker environment=%v", fixture.Env)
+	}
+	if !reflect.DeepEqual(live.Env, []string{"KEYPOOL_ENABLE_LIVE_WORKERS=1"}) {
+		t.Fatalf("enabled worker environment=%v", live.Env)
+	}
+	var stdout, stderr bytes.Buffer
+	if exitCode := run([]string{
+		"--database", filepath.Join(t.TempDir(), "pool.db"), "--enable-live-workers",
+	}, &stdout, &stderr); exitCode != 2 || !strings.Contains(stderr.String(), "requires configured worker processes") {
+		t.Fatalf("unconfigured live-worker gate exit=%d stdout=%s stderr=%s", exitCode, stdout.String(), stderr.String())
+	}
+}
+
+func TestLiveWorkerHealthProjectionIsClosedAndSanitized(t *testing.T) {
+	health := workers.HealthResult{
+		Status: "healthy",
+		Details: map[string]any{
+			"enabledModes":     []any{"fixture", "live"},
+			"browserReadiness": "ready",
+			"chromiumPath":     "/private/fixture/chromium",
+			"arbitrary":        "MUST_NOT_APPEAR",
+		},
+	}
+	projection, err := projectWorkerHealth("github", health)
+	if err != nil {
+		t.Fatalf("project sanitized worker health: %v", err)
+	}
+	encoded, err := json.Marshal(projection)
+	if err != nil {
+		t.Fatalf("encode worker health projection: %v", err)
+	}
+	if string(encoded) != `{"status":"healthy","enabledModes":["fixture","live"],"readinessReason":"ready"}` {
+		t.Fatalf("worker health projection=%s", encoded)
+	}
+	for _, details := range []map[string]any{
+		{"enabledModes": []any{"fixture", "live"}, "browserReadiness": "disabled"},
+		{"enabledModes": []any{"fixture", "unknown"}, "browserReadiness": "ready"},
+		{"enabledModes": []any{"fixture"}, "browserReadiness": "private_path_value"},
+	} {
+		if _, err := projectWorkerHealth("github", workers.HealthResult{Status: "healthy", Details: details}); err == nil {
+			t.Fatalf("invalid worker health details were accepted: %#v", details)
+		}
+	}
+}
+
+func TestRunLiveWorkerFlagControlsRealHealthProbe(t *testing.T) {
+	repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("make live-worker repository root absolute: %v", err)
+	}
+	repositoryRoot, err = filepath.EvalSymlinks(repositoryRoot)
+	if err != nil {
+		t.Fatalf("resolve live-worker repository root: %v", err)
+	}
+	t.Setenv("KEYPOOL_APP_ROOT", repositoryRoot)
+	t.Setenv("KEYPOOL_ENABLE_LIVE_WORKERS", "0")
+	t.Setenv("KEYPOOL_ENABLE_LIVE_TESTS", "1")
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	exitCode := run([]string{
+		"--database", filepath.Join(root, "pool.db"),
+		"--recover-only",
+		"--repository-root", repositoryRoot,
+		"--run-root", filepath.Join(root, "runs"),
+		"--fixture-root", filepath.Join(repositoryRoot, "testdata", "fixtures"),
+		"--github-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-github.sh"),
+		"--compatibility-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
+		"--enable-live-workers",
+	}, &stdout, &stderr)
+	if exitCode != 0 {
+		t.Fatalf("live-worker health probe exit=%d stderr=%s", exitCode, stderr.String())
+	}
+	var status struct {
+		Workers map[string]workerHealthProjection `json:"workers"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &status); err != nil {
+		t.Fatalf("decode live-worker health status: %v output=%s", err, stdout.String())
+	}
+	github := status.Workers["github"]
+	if github.Status != "healthy" || github.ReadinessReason == "" || github.ReadinessReason == "disabled" {
+		t.Fatalf("explicit live-worker health=%#v", github)
+	}
+	if github.ReadinessReason == "ready" {
+		if !reflect.DeepEqual(github.EnabledModes, []string{"fixture", "live"}) {
+			t.Fatalf("ready live-worker modes=%v", github.EnabledModes)
+		}
+	} else if !reflect.DeepEqual(github.EnabledModes, []string{"fixture"}) {
+		t.Fatalf("unready live-worker modes=%v reason=%s", github.EnabledModes, github.ReadinessReason)
 	}
 }
 
@@ -551,6 +650,8 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 		t.Fatalf("resolve poold worker repository root: %v", err)
 	}
 	t.Setenv("KEYPOOL_APP_ROOT", repositoryRoot)
+	t.Setenv("KEYPOOL_ENABLE_LIVE_WORKERS", "1")
+	t.Setenv("KEYPOOL_ENABLE_LIVE_TESTS", "1")
 	t.Setenv("KEYPOOL_POOL_DAEMON_MAIL_ADDRESS", "fixture.user@recipient.invalid")
 	t.Setenv("KEYPOOL_POOL_DAEMON_ACCOUNT_VALUE", "fixture-account-value")
 	root := t.TempDir()
@@ -683,12 +784,16 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 		t.Fatalf("poold local record mode=%04o", info.Mode().Perm())
 	}
 	var status struct {
-		Workers map[string]string `json:"workers"`
+		Workers map[string]workerHealthProjection `json:"workers"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &status); err != nil {
 		t.Fatalf("decode poold worker status: %v output=%s", err, stdout.String())
 	}
-	if status.Workers["github"] != "healthy" || status.Workers["compatibility"] != "healthy" {
+	github := status.Workers["github"]
+	compatibility := status.Workers["compatibility"]
+	if github.Status != "healthy" || !reflect.DeepEqual(github.EnabledModes, []string{"fixture"}) ||
+		github.ReadinessReason != "disabled" || compatibility.Status != "healthy" ||
+		len(compatibility.EnabledModes) != 0 || compatibility.ReadinessReason != "" {
 		t.Fatalf("poold worker readiness=%#v", status.Workers)
 	}
 }

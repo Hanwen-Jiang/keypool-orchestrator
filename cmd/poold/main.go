@@ -31,6 +31,14 @@ import (
 
 const httpShutdownTimeout = 5 * time.Second
 
+const liveWorkerEnvironment = "KEYPOOL_ENABLE_LIVE_WORKERS"
+
+type workerHealthProjection struct {
+	Status          string   `json:"status"`
+	EnabledModes    []string `json:"enabledModes,omitempty"`
+	ReadinessReason string   `json:"readinessReason,omitempty"`
+}
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -59,6 +67,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fixtureRoot := flags.String("fixture-root", "", "read-only sanitized fixture directory")
 	githubWorker := flags.String("github-worker", "", "GitHub worker executable")
 	compatibilityWorker := flags.String("compatibility-worker", "", "compatibility worker executable")
+	enableLiveWorkers := flags.Bool("enable-live-workers", false, "enable implemented live worker modes")
 	pollInterval := flags.Duration("poll-interval", 500*time.Millisecond, "queued job polling interval")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -89,6 +98,10 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 				return 2
 			}
 		}
+	}
+	if *enableLiveWorkers && !pipelineConfigured {
+		_, _ = fmt.Fprintln(stderr, "poold: --enable-live-workers requires configured worker processes")
+		return 2
 	}
 	if *pollInterval <= 0 {
 		_, _ = fmt.Fprintln(stderr, "poold: --poll-interval must be positive")
@@ -156,8 +169,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			name string
 			spec workers.ProcessSpec
 		}{
-			{name: "github", spec: workers.ProcessSpec{Command: *githubWorker, Directory: realRepositoryRoot}},
-			{name: "compatibility", spec: workers.ProcessSpec{Command: *compatibilityWorker, Directory: realRepositoryRoot}},
+			{name: "github", spec: controllerWorkerSpec(*githubWorker, realRepositoryRoot, *enableLiveWorkers)},
+			{name: "compatibility", spec: controllerWorkerSpec(*compatibilityWorker, realRepositoryRoot, *enableLiveWorkers)},
 		}
 		acquisition, err = pipeline.NewRunner(databaseHandle, pipeline.Options{
 			Supervisor:          workerSupervisor,
@@ -187,7 +200,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		_, _ = fmt.Fprintf(stderr, "poold: recover state: %v\n", err)
 		return 1
 	}
-	workerStatus := make(map[string]string, len(workerProcesses))
+	workerStatus := make(map[string]workerHealthProjection, len(workerProcesses))
 	for _, worker := range workerProcesses {
 		health, err := workerSupervisor.Probe(ctx, worker.spec)
 		if err != nil {
@@ -198,7 +211,12 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			_, _ = fmt.Fprintf(stderr, "poold: %s worker is %s\n", worker.name, health.Status)
 			return 1
 		}
-		workerStatus[worker.name] = health.Status
+		projection, err := projectWorkerHealth(worker.name, health)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: %s worker readiness metadata is invalid\n", worker.name)
+			return 1
+		}
+		workerStatus[worker.name] = projection
 	}
 	status := "ready"
 	if *recoverOnly {
@@ -268,6 +286,76 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	return 0
+}
+
+func controllerWorkerSpec(command, directory string, enableLive bool) workers.ProcessSpec {
+	value := "0"
+	if enableLive {
+		value = "1"
+	}
+	return workers.ProcessSpec{
+		Command: command, Directory: directory,
+		Env: []string{liveWorkerEnvironment + "=" + value},
+	}
+}
+
+func projectWorkerHealth(name string, health workers.HealthResult) (workerHealthProjection, error) {
+	projection := workerHealthProjection{Status: health.Status}
+	if name != "github" {
+		return projection, nil
+	}
+	modes, ok := workerHealthModes(health.Details["enabledModes"])
+	if !ok {
+		return workerHealthProjection{}, fmt.Errorf("GitHub worker modes are invalid")
+	}
+	reason, ok := health.Details["browserReadiness"].(string)
+	if !ok || !githubReadinessReason(reason) {
+		return workerHealthProjection{}, fmt.Errorf("GitHub worker readiness reason is invalid")
+	}
+	liveReady := len(modes) == 2 && modes[0] == "fixture" && modes[1] == "live"
+	fixtureOnly := len(modes) == 1 && modes[0] == "fixture"
+	if (reason == "ready" && !liveReady) || (reason != "ready" && !fixtureOnly) {
+		return workerHealthProjection{}, fmt.Errorf("GitHub worker readiness details are inconsistent")
+	}
+	projection.EnabledModes = modes
+	projection.ReadinessReason = reason
+	return projection, nil
+}
+
+func workerHealthModes(value any) ([]string, bool) {
+	var modes []string
+	switch typed := value.(type) {
+	case []string:
+		modes = append([]string(nil), typed...)
+	case []any:
+		modes = make([]string, len(typed))
+		for index, item := range typed {
+			mode, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			modes[index] = mode
+		}
+	default:
+		return nil, false
+	}
+	if len(modes) == 1 && modes[0] == "fixture" {
+		return modes, true
+	}
+	if len(modes) == 2 && modes[0] == "fixture" && modes[1] == "live" {
+		return modes, true
+	}
+	return nil, false
+}
+
+func githubReadinessReason(value string) bool {
+	switch value {
+	case "disabled", "ready", "playwright_unavailable", "playwright_version_mismatch",
+		"chromium_unavailable", "chromium_not_executable":
+		return true
+	default:
+		return false
+	}
 }
 
 func newControllerPreflight(databaseHandle *sql.DB) (daemon.PreflightValidator, error) {
@@ -383,6 +471,7 @@ func writeUsage(writer io.Writer) {
 	_, _ = fmt.Fprintln(writer, "  --fixture-root PATH  sanitized fixture directory")
 	_, _ = fmt.Fprintln(writer, "  --github-worker PATH  GitHub worker executable")
 	_, _ = fmt.Fprintln(writer, "  --compatibility-worker PATH  compatibility worker executable")
+	_, _ = fmt.Fprintln(writer, "  --enable-live-workers  enable implemented live worker modes")
 	_, _ = fmt.Fprintln(writer, "  --poll-interval DURATION  queued job polling interval")
 	_, _ = fmt.Fprintln(writer, "  --recover-only   run startup recovery and exit")
 }

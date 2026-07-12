@@ -12,6 +12,58 @@ docker compose exec poold poolctl health --url http://127.0.0.1:8080
 REST listener. `/healthz` indicates process health; `/readyz` indicates API
 readiness. A failed worker preflight prevents a ready status.
 
+## Enable guarded GitHub lifecycle workers
+
+Default startup explicitly forces child workers to fixture mode. For Compose,
+set exact `1` and recreate the service:
+
+```bash
+KEYPOOL_ENABLE_LIVE_WORKERS=1 docker compose up -d --build --force-recreate --wait
+docker compose logs poold
+```
+
+For a native controller, add `--enable-live-workers` to the full `poold`
+command. Do not substitute `true` or another value in Compose. The startup JSON
+must show GitHub `enabledModes` containing `live` and `readinessReason` equal to
+`ready` before submitting a live-mode job. Only these sanitized readiness
+fields are exposed; a browser executable path is intentionally omitted.
+
+This flag enables worker capability only. It does not authorize `make
+test-live`, which still requires exact `KEYPOOL_ENABLE_LIVE_TESTS=1` plus named
+disposable resources.
+
+Before live GitHub work, verify all controller-owned inputs:
+
+- a durable reserved identity with transient email/password references;
+- the exact active mailbox resource and an available lease;
+- `otp.providerTask=mail.otp.poll` backed by an implemented live provider;
+- a writable owner-only attempt run directory;
+- for proxy use, one exact resource ID/secret reference pair and sufficient
+  lease TTL;
+- an immutable `githubSession.mode=live` profile with no fixture-only fields.
+
+Registration and refresh use delayed OTP. The worker starts the browser first
+and calls the single-use attempt broker only when the OTP input is visible.
+Current production `poold` intentionally supplies no live API/IMAP/POP OTP
+provider, so produce/refresh fail closed before browser dispatch until that
+transport is composed. Do not work around this by injecting fixture OTP fields
+or letting the worker access a mailbox directly.
+
+Proxy selection has no runtime fallback: `required` must use the leased proxy,
+`optional` is resolved to a complete proxy pair or direct mode before browser
+mutation, and a failed proxy does not retry direct. Verification/refresh retain
+the stored proxy affinity.
+
+Review lifecycle resource updates after each attempt. Active results create or
+replace owner-only session material; login-required results retain the resource
+for operator handling; suspended results quarantine it before the job failure
+policy runs. Never return a quarantined session to usable inventory manually.
+
+A `worker.manual-required` checkpoint is not wizard repair. `poolctl run resume`
+reports the safe worker checkpoint and leaves it paused; this milestone has no
+generic command that performs the external operator action or clears that
+checkpoint. Preserve it until a task-specific, tested resume adapter exists.
+
 ## Initialize and trigger
 
 ```bash
@@ -78,7 +130,10 @@ recovers pending deliveries.
 
 Controller output is structured and redacted. Worker stdout is protocol-only;
 bounded stderr is sanitized before inclusion in errors. Diagnostic bundles omit
-resolved secret values and private runtime artifacts.
+resolved secret values and private runtime artifacts. For live GitHub attempts,
+they also omit email/password/OTP values, cookies, browser profiles, proxy URLs,
+page HTML, screenshots, query strings, worker error JSON, and quarantined
+session material.
 
 Build one owner-only bundle from persisted state with:
 

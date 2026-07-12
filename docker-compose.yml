@@ -13,6 +13,7 @@
         "KEYPOOL_API_TOKEN_REF": "file:///run/secrets/keypool-api-token",
         "KEYPOOL_COMPATIBILITY_WORKER_COMMAND": "/usr/local/bin/worker-entrypoint-compatibility",
         "KEYPOOL_DATA_DIR": "/var/lib/keypool",
+        "KEYPOOL_ENABLE_LIVE_WORKERS": "${KEYPOOL_ENABLE_LIVE_WORKERS:-0}",
         "KEYPOOL_GITHUB_WORKER_COMMAND": "/usr/local/bin/worker-entrypoint-github",
         "KEYPOOL_LISTEN_ADDRESS": "0.0.0.0:8080",
         "KEYPOOL_REPOSITORY_ROOT": "/app/repository",
