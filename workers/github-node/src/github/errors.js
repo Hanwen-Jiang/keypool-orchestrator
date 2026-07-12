@@ -51,8 +51,21 @@ class AdapterError extends Error {
   }
 }
 
+class AdapterCancelledError extends Error {
+  constructor() {
+    super('adapter operation cancelled');
+    this.name = 'AbortError';
+    this.code = 'cancelled';
+  }
+}
+
 function isAdapterError(error) {
   return error instanceof AdapterError;
+}
+
+function isCancellationError(error) {
+  return error instanceof AdapterCancelledError
+    || Boolean(error && error.code === 'cancelled' && error.name === 'AbortError');
 }
 
 function adapterFailure(request, error) {
@@ -85,4 +98,10 @@ function validCheckpoint(value) {
     && /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(value);
 }
 
-module.exports = { AdapterError, adapterFailure, isAdapterError };
+module.exports = {
+  AdapterCancelledError,
+  AdapterError,
+  adapterFailure,
+  isAdapterError,
+  isCancellationError,
+};

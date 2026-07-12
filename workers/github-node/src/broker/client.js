@@ -4,7 +4,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
 
-const { AdapterError } = require('../github/errors');
+const { AdapterCancelledError, AdapterError } = require('../github/errors');
 
 const BROKER_MAX_FRAME_BYTES = 16 * 1024;
 const BROKER_MAX_WAIT_MS = 2 * 60 * 1000;
@@ -254,10 +254,7 @@ function timeoutError() {
 }
 
 function cancelledError() {
-  const error = new Error('OTP broker request cancelled');
-  error.name = 'AbortError';
-  error.code = 'cancelled';
-  return error;
+  return new AdapterCancelledError();
 }
 
 module.exports = { BROKER_MAX_FRAME_BYTES, BROKER_SOCKET_RELATIVE, pollOTP };

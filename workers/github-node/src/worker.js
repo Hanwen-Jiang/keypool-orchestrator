@@ -10,7 +10,7 @@ const { refreshSession } = require('./github/refresh');
 const { verifySession } = require('./github/verify');
 const { consumeOAuthSession } = require('./oauth/consume');
 const { cancelled, failed } = require('./task-result');
-const { adapterFailure } = require('./github/errors');
+const { adapterFailure, isCancellationError } = require('./github/errors');
 
 const REDACTED = '[REDACTED]';
 
@@ -148,7 +148,7 @@ class WorkerServer {
         result = failed(request, 'fatal', 'worker task returned an invalid result');
       }
     } catch (error) {
-      result = attempt.controller.signal.aborted
+      result = attempt.controller.signal.aborted || isCancellationError(error)
         ? cancelled(request)
         : adapterFailure(request, error);
     }
