@@ -360,6 +360,40 @@ Only a deterministic `mail-message` claim and exact owner-only OTP artifact are
 accepted. Worker/process failures remain typed, and no API/IMAP/POP3 or fixture
 fallback is attempted.
 
+Live GitHub production may select exactly one solver connector under
+`connectors.solver`. With no selection, the controller does not issue a
+challenge broker capability and observed challenges remain manual. The built-in
+verified matrix is deliberately narrow:
+
+| Connector | Provider/type matrix | Browser/proxy rule |
+| --- | --- | --- |
+| `solver-documented-api` | `2captcha`: Turnstile, hCaptcha, Tencent; `yescaptcha`: Turnstile, hCaptcha | Solver must be `providerless`; browser must be `direct` |
+| `solver-local-supervised` | Turnstile only | `providerless` with a direct browser, or `required` with the exact browser proxy lease |
+
+Remote configuration requires same-origin create, poll, and cancel endpoints,
+explicit timeout/poll/body bounds, an optional token reference, and exact
+`proxy_policy: providerless`. HTTP is rejected unless
+`allow_insecure_http` is explicitly enabled. Requests use bounded
+`curl_cffi`, do not follow redirects, retain one remote task identity, and
+attempt one cancel cleanup after a post-create cancellation or failure.
+
+Local configuration requires fixed absolute non-symlink executable and config
+paths, an owner-restricted config file, bounded readiness/shutdown/poll/restart
+settings, and exact `providerless` or `required` policy. The process is not
+started during profile decoding or browser startup; it starts only when the
+classified page requests its first supported solve. With `required`, the
+controller resolves the browser proxy reference once before mutation and gives
+the same bytes and lease identity to Node and the local solver. The solver never
+selects inventory or reads a proxy file.
+
+The browser sends only a versioned observed challenge shape. It removes URL
+query/fragment data, accepts closed site-key metadata, and applies a returned
+token once to the standard response input. FunCaptcha, unsupported types,
+missing handlers, incomplete metadata, and a challenge still present after
+application produce `manual_required`; there is no retry through another
+solver, proxy mode, fixture, or direct connection. Solution artifacts are
+owner-only, consumed immediately, and deleted without following symlinks.
+
 Live worker lifecycle results may create or update active material, retain a
 login-required session, or quarantine suspension. The controller applies the
 closed resource update before typed terminal policy. A manual challenge is

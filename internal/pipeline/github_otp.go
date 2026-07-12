@@ -25,6 +25,10 @@ func GitHubBrokerTokenInput() string {
 	return strings.Join([]string{"github", "broker", "token"}, ".")
 }
 
+func GitHubChallengeBrokerTokenInput() string {
+	return strings.Join([]string{"github", "broker", "challenge", "token"}, ".")
+}
+
 type OTPPrepareInput struct {
 	Mode                   string
 	ProviderTask           string
@@ -93,6 +97,8 @@ type GitHubOTPBrokerInput struct {
 	Redactor               secrets.Redactor
 	Random                 io.Reader
 	ApplyUpdates           OTPUpdateApplier
+	ChallengeProvider      ChallengeProvider
+	BrowserProxy           BrowserProxyBinding
 }
 
 type OTPDispatch func(context.Context, map[string][]byte) error
@@ -117,6 +123,30 @@ func runWithGitHubOTPBroker(
 	if redactor == nil {
 		redactor = secrets.NewRedactor()
 	}
+	challengeAttempt, err := prepareChallengeAttempt(ctx, input.ChallengeProvider, ChallengePrepareInput{
+		Mode: input.Mode, JobID: input.JobID, AttemptID: input.AttemptID,
+		ProfileRevisionID: input.ProfileRevisionID, ResolvedConfigJSON: input.ResolvedConfigJSON,
+		RunDirectory: input.RunDirectory, IdentityRef: input.IdentityRef, Purpose: input.Purpose,
+		Deadline: input.Deadline, BrowserProxy: input.BrowserProxy, Redactor: redactor,
+	})
+	if err != nil {
+		return err
+	}
+	challengeRuntimeSecrets := map[string][]byte{}
+	if source, ok := challengeAttempt.(challengeRuntimeSecretSource); ok {
+		for name, value := range source.RuntimeSecrets() {
+			if name == "" || len(value) == 0 {
+				return ErrChallengeProviderFailed
+			}
+			challengeRuntimeSecrets[name] = value
+		}
+	}
+	defer func() {
+		for name, value := range challengeRuntimeSecrets {
+			secrets.Wipe(value)
+			delete(challengeRuntimeSecrets, name)
+		}
+	}()
 	prepared, err := input.Provider.Prepare(ctx, OTPPrepareInput{
 		Mode: input.Mode, ProviderTask: input.ProviderTask,
 		Purpose: input.Purpose, JobID: input.JobID, AttemptID: input.AttemptID,
@@ -140,7 +170,7 @@ func runWithGitHubOTPBroker(
 		return err
 	}
 
-	server, err := attemptbroker.Start(ctx, attemptbroker.Options{
+	brokerOptions := attemptbroker.Options{
 		RunDirectory: input.RunDirectory,
 		IdentityRef:  input.IdentityRef,
 		Purpose:      input.Purpose,
@@ -174,24 +204,56 @@ func runWithGitHubOTPBroker(
 				secrets.Wipe(code)
 				return nil, attemptbroker.NewFailure("fatal", "provider_failed")
 			}
+			if claim.SecretReference.Scheme == secrets.SchemeFile {
+				code = normalizeFileTextSecret(code)
+			}
 			redactor.AddSecret(code)
 			return code, nil
 		},
-	})
+	}
+	if challengeAttempt != nil {
+		brokerOptions.ChallengeHandler = func(
+			handlerContext context.Context,
+			request attemptbroker.ChallengeRequest,
+		) (attemptbroker.ChallengeSolution, error) {
+			if request.Purpose != input.Purpose || request.IdentityRef != input.IdentityRef {
+				return attemptbroker.ChallengeSolution{}, attemptbroker.NewFailure(
+					"invalid_config", "invalid_request",
+				)
+			}
+			return challengeAttempt.Solve(handlerContext, request)
+		}
+	}
+	server, err := attemptbroker.Start(ctx, brokerOptions)
 	if err != nil {
 		return fmt.Errorf("start GitHub OTP broker: %w", err)
 	}
-	token := server.CapabilityToken()
+	token := server.CapabilityTokenFor(attemptbroker.OperationMailOTPPoll)
 	if len(token) == 0 {
 		_ = server.Close()
 		return ErrOTPProviderFailed
 	}
 	tokenInput := GitHubBrokerTokenInput()
-	runtimeSecrets := map[string][]byte{tokenInput: token}
+	runtimeSecrets := make(map[string][]byte, len(challengeRuntimeSecrets)+2)
+	for name, value := range challengeRuntimeSecrets {
+		runtimeSecrets[name] = value
+	}
+	runtimeSecrets[tokenInput] = token
+	if challengeAttempt != nil {
+		challengeToken := server.CapabilityTokenFor(attemptbroker.OperationChallengeSolve)
+		if len(challengeToken) == 0 {
+			_ = server.Close()
+			secrets.Wipe(token)
+			return ErrChallengeProviderFailed
+		}
+		runtimeSecrets[GitHubChallengeBrokerTokenInput()] = challengeToken
+	}
 	dispatchErr := dispatch(ctx, runtimeSecrets)
 	closeErr := server.Close()
-	secrets.Wipe(token)
-	delete(runtimeSecrets, tokenInput)
+	for name, value := range runtimeSecrets {
+		secrets.Wipe(value)
+		delete(runtimeSecrets, name)
+	}
 	if dispatchErr != nil {
 		return dispatchErr
 	}
@@ -199,6 +261,19 @@ func runWithGitHubOTPBroker(
 		return fmt.Errorf("close GitHub OTP broker: %w", closeErr)
 	}
 	return nil
+}
+
+func normalizeFileTextSecret(value []byte) []byte {
+	end := len(value)
+	if end > 0 && value[end-1] == '\n' {
+		value[end-1] = 0
+		end--
+		if end > 0 && value[end-1] == '\r' {
+			value[end-1] = 0
+			end--
+		}
+	}
+	return value[:end]
 }
 
 func validLiveOTPPreparation(input GitHubOTPBrokerInput) bool {

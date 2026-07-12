@@ -92,27 +92,41 @@ func TestSupervisorRestartsOnlyBeforeExecuteAcceptance(t *testing.T) {
 }
 
 func TestSupervisorRegistersInMemoryRuntimeSecretsForDispatchRedaction(t *testing.T) {
-	marker := []byte(strings.Repeat("r", 43))
-	supervisor := NewSupervisor(SupervisorOptions{})
-	request, redactor, forget, err := supervisor.resolveDispatchSecrets(
-		context.Background(),
-		DispatchInput{
-			Request:        supervisorFixtureRequest(t),
-			RuntimeSecrets: map[string][]byte{"github.broker.token": marker},
-		},
-	)
-	if err != nil {
-		t.Fatalf("resolve dispatch runtime secret: %v", err)
-	}
-	if request.TransientSecrets["github.broker.token"] != string(marker) {
-		t.Fatalf("runtime secret was not projected into the worker request")
-	}
-	if got := redactor.RedactString("failure " + string(marker)); strings.Contains(got, string(marker)) {
-		t.Fatalf("runtime secret remained in supervisor redaction: %q", got)
-	}
-	forget()
-	if len(request.TransientSecrets) != 0 {
-		t.Fatalf("runtime transient request values were not forgotten")
+	for _, fixture := range []struct {
+		name  string
+		value string
+	}{
+		{name: "github.broker.token", value: strings.Repeat("r", 43)},
+		{name: "github.broker.challenge.token", value: strings.Repeat("r", 43)},
+		{name: "github.proxy", value: strings.Join([]string{
+			"socks5://fixture-user", ":", "fixture-pass@127.0.0.1:1080",
+		}, "")},
+	} {
+		name := fixture.name
+		t.Run(name, func(t *testing.T) {
+			marker := []byte(fixture.value)
+			supervisor := NewSupervisor(SupervisorOptions{})
+			request, redactor, forget, err := supervisor.resolveDispatchSecrets(
+				context.Background(),
+				DispatchInput{
+					Request:        supervisorFixtureRequest(t),
+					RuntimeSecrets: map[string][]byte{name: marker},
+				},
+			)
+			if err != nil {
+				t.Fatalf("resolve dispatch runtime secret: %v", err)
+			}
+			if request.TransientSecrets[name] != string(marker) {
+				t.Fatalf("runtime secret was not projected into the worker request")
+			}
+			if got := redactor.RedactString("failure " + string(marker)); strings.Contains(got, string(marker)) {
+				t.Fatalf("runtime secret remained in supervisor redaction: %q", got)
+			}
+			forget()
+			if len(request.TransientSecrets) != 0 {
+				t.Fatalf("runtime transient request values were not forgotten")
+			}
+		})
 	}
 }
 
@@ -120,6 +134,9 @@ func TestSupervisorRejectsRuntimeSecretsOutsideBrokerCapability(t *testing.T) {
 	name := strings.Join([]string{"github", "broker", "token"}, ".")
 	for _, runtimeSecrets := range []map[string][]byte{
 		{"arbitrary.runtime.value": []byte(strings.Repeat("r", 43))},
+		{"github.broker.challenge.other": []byte(strings.Repeat("r", 43))},
+		{"github.proxy": []byte("ftp://127.0.0.1/proxy")},
+		{"github.proxy": []byte("http://127.0.0.1:8080\n")},
 		{name: []byte(strings.Repeat("r", 42))},
 		{name: []byte(strings.Repeat("r", 42) + "/")},
 	} {

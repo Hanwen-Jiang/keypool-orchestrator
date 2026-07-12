@@ -110,6 +110,69 @@ func TestGitHubLiveProductionReservesLeasesPollsAndConsumesIdentity(t *testing.T
 	}
 }
 
+func TestGitHubLiveProductionComposesPinnedChallengeAndOTPThroughOneBroker(t *testing.T) {
+	otpProvider := &livePipelineOTPProvider{}
+	config := liveGitHubProductionConfig("required")
+	browser := config["browser"].(map[string]any)
+	browser["proxyResourceId"] = "proxy-live"
+	browser["proxySecretRef"] = "env://KEYPOOL_TEST_LIVE_PROXY"
+	challengeProvider := &pinnedPipelineChallengeProvider{proxy: []byte(liveProxyValue)}
+
+	fixture := newGitHubLivePipelineFixture(t, config, otpProvider, func(
+		request contracts.JobRequest,
+	) (contracts.JobResult, error) {
+		if err := assertGitHubLiveRequest(request, fixtureLiveRequestExpectation{
+			identityRef: "identity-live", mailboxID: "mailbox-live", proxyID: "proxy-live",
+		}); err != nil {
+			return contracts.JobResult{}, err
+		}
+		if request.TransientSecrets[GitHubChallengeBrokerTokenInput()] == "" {
+			return contracts.JobResult{}, fmt.Errorf("challenge capability token is missing")
+		}
+		if err := exchangeLiveChallengeBroker(request, "identity-live"); err != nil {
+			return contracts.JobResult{}, err
+		}
+		if err := exchangeLiveBroker(
+			request, "identity-live", attemptbroker.PurposeGitHubSignup,
+		); err != nil {
+			return contracts.JobResult{}, err
+		}
+		artifactRef := "artifacts/github-session.json"
+		artifactPath := filepath.Join(request.RunDirectory, filepath.FromSlash(artifactRef))
+		if err := os.MkdirAll(filepath.Dir(artifactPath), 0o700); err != nil {
+			return contracts.JobResult{}, err
+		}
+		if err := os.WriteFile(artifactPath, emptyLiveStorageState(), 0o600); err != nil {
+			return contracts.JobResult{}, err
+		}
+		sessionID := liveGitHubSessionID(request.ProfileRevisionID, "identity-live")
+		return githubLiveWorkerResult(request, "succeeded", nil, []contracts.ResourceUpdate{{
+			ResourceType: "github-session", ResourceID: sessionID,
+			Action: "create", State: "active",
+			Data: map[string]any{
+				"identityRef": "identity-live", "storageStateArtifactRef": artifactRef,
+				"producedAt":       time.Now().UTC().Format(time.RFC3339Nano),
+				"proxyAffinityRef": "proxy-live",
+			},
+		}}), nil
+	})
+	fixture.runner.challengeProvider = challengeProvider
+	otpProvider.assertReady = fixture.assertReservationAndLeases
+
+	result, err := fixture.runner.Run(context.Background(), fixture.job, fixture.attempt)
+	if err != nil {
+		t.Fatalf("run composed live GitHub challenge: %v", err)
+	}
+	if !result.ResourceOnly || challengeProvider.prepareCalls != 1 ||
+		challengeProvider.attempt.solveCalls != 1 || !allOTPZero(challengeProvider.proxy) {
+		t.Fatalf("composed result=%#v prepare=%d solve=%d proxy=%v",
+			result, challengeProvider.prepareCalls, challengeProvider.attempt.solveCalls,
+			challengeProvider.proxy)
+	}
+	fixture.assertNoActiveLeases(t)
+	fixture.assertNoBrokerFiles(t)
+}
+
 func TestGitHubLiveProductionRejectsOnlyExplicitDuplicateOutcome(t *testing.T) {
 	provider := &livePipelineOTPProvider{}
 	fixture := newGitHubLivePipelineFixture(t, liveGitHubProductionConfig("direct"), provider,
@@ -905,6 +968,93 @@ func exchangeLiveBroker(request contracts.JobRequest, identityRef, purpose strin
 		return fmt.Errorf("live OTP broker response is invalid")
 	}
 	return nil
+}
+
+func exchangeLiveChallengeBroker(request contracts.JobRequest, identityRef string) error {
+	token := request.TransientSecrets[GitHubChallengeBrokerTokenInput()]
+	connection, err := net.DialTimeout(
+		"unix", filepath.Join(request.RunDirectory, filepath.FromSlash(attemptbroker.SocketRelativePath)), time.Second,
+	)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+	frame, _ := json.Marshal(map[string]any{
+		"schemaVersion": "v1", "operation": attemptbroker.OperationChallengeSolve,
+		"capabilityToken": token, "identityRef": identityRef,
+		"purpose": attemptbroker.PurposeGitHubSignup,
+		"challenge": map[string]any{
+			"schemaVersion": "v1", "type": attemptbroker.ChallengeTurnstile,
+			"websiteURL": "https://github.com/account_verifications",
+			"siteKey":    "0x4AAAAAAFixtureKey", "metadata": map[string]string{"action": "signup"},
+		},
+	})
+	if _, err := connection.Write(append(frame, '\n')); err != nil {
+		return err
+	}
+	responseFrame, err := bufio.NewReader(io.LimitReader(
+		connection, attemptbroker.MaxFrameBytes+2,
+	)).ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	var response attemptbroker.Response
+	if err := json.Unmarshal(responseFrame[:len(responseFrame)-1], &response); err != nil {
+		return err
+	}
+	if !response.OK || response.Solution == nil || response.Solution.Kind != attemptbroker.SolutionToken ||
+		response.Solution.Token != "FIXTURE.PIPELINE.CHALLENGE.TOKEN" {
+		return fmt.Errorf("live challenge broker response is invalid")
+	}
+	return nil
+}
+
+type pinnedPipelineChallengeProvider struct {
+	proxy        []byte
+	prepareCalls int
+	attempt      pinnedPipelineChallengeAttempt
+}
+
+func (provider *pinnedPipelineChallengeProvider) Prepare(
+	_ context.Context,
+	input ChallengePrepareInput,
+) (ChallengeAttempt, error) {
+	provider.prepareCalls++
+	if input.BrowserProxy.Policy != "required" || input.BrowserProxy.Lease == nil ||
+		input.BrowserProxy.Lease.ResourceID != "proxy-live" ||
+		input.BrowserProxy.SecretReference == nil ||
+		input.BrowserProxy.SecretReference.String() != "env://KEYPOOL_TEST_LIVE_PROXY" {
+		return nil, ErrChallengeProviderFailed
+	}
+	input.Redactor.AddSecret(provider.proxy)
+	provider.attempt.proxy = provider.proxy
+	return &provider.attempt, nil
+}
+
+type pinnedPipelineChallengeAttempt struct {
+	proxy      []byte
+	solveCalls int
+}
+
+func (attempt *pinnedPipelineChallengeAttempt) RuntimeSecrets() map[string][]byte {
+	return map[string][]byte{githubProxyInput: attempt.proxy}
+}
+
+func (attempt *pinnedPipelineChallengeAttempt) Solve(
+	_ context.Context,
+	request attemptbroker.ChallengeRequest,
+) (attemptbroker.ChallengeSolution, error) {
+	attempt.solveCalls++
+	if request.IdentityRef != "identity-live" ||
+		request.Purpose != attemptbroker.PurposeGitHubSignup ||
+		request.Challenge.Type != attemptbroker.ChallengeTurnstile {
+		return attemptbroker.ChallengeSolution{}, attemptbroker.NewFailure(
+			"invalid_config", "invalid_request",
+		)
+	}
+	return attemptbroker.ChallengeSolution{
+		Kind: attemptbroker.SolutionToken, Token: []byte("FIXTURE.PIPELINE.CHALLENGE.TOKEN"),
+	}, nil
 }
 
 func githubLiveWorkerResult(

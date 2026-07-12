@@ -20,10 +20,21 @@ async function produceSession(request, dependencies = {}) {
       dependencies,
       purpose,
     );
+    const requestChallenge = typeof dependencies.solveChallenge === 'function'
+      ? (challenge, purpose = 'github-signup') => dependencies.solveChallenge({
+        providerTask: 'challenge.solve',
+        identityRef: identity.identityRef,
+        purpose,
+        challenge,
+        deadline: request.deadline,
+        signal: dependencies.signal,
+      })
+      : undefined;
     const registerBrowser = dependencies.registerBrowser || fixtureRegistration;
     const registered = await registerBrowser({
       identity,
       requestOTP,
+      ...(requestChallenge ? { solveChallenge: requestChallenge } : {}),
       proxyLease: proxyLease(request.leases),
       browser: { ...(request.config.browser || {}) },
       deadline: request.deadline,

@@ -40,6 +40,47 @@ func TestNewRunnerGatesAutomaticCompatibilityOTPProvider(t *testing.T) {
 		if runner.otpProvider != nil {
 			t.Fatalf("default runner unexpectedly installed OTP provider %T", runner.otpProvider)
 		}
+		if runner.challengeProvider != nil {
+			t.Fatalf("default runner unexpectedly installed challenge provider %T", runner.challengeProvider)
+		}
+	})
+
+	t.Run("live challenge requires secret resolver", func(t *testing.T) {
+		options := baseOptions()
+		options.EnableLiveChallenge = true
+		options.CompatibilityWorker = workers.ProcessSpec{Command: "compatibility-worker"}
+		_, err := NewRunner(databaseHandle, options)
+		if err == nil || !strings.Contains(err.Error(), "challenge providers require secret resolution") {
+			t.Fatalf("live challenge runner without resolver error=%v", err)
+		}
+	})
+
+	t.Run("complete live challenge dependencies install configured provider", func(t *testing.T) {
+		options := baseOptions()
+		options.EnableLiveChallenge = true
+		options.CompatibilityWorker = workers.ProcessSpec{Command: "compatibility-worker"}
+		options.SecretResolver = secrets.NewResolver(secrets.ResolverOptions{})
+		runner, err := NewRunner(databaseHandle, options)
+		if err != nil {
+			t.Fatalf("create live challenge runner: %v", err)
+		}
+		if _, ok := runner.challengeProvider.(*ConfiguredChallengeProvider); !ok {
+			t.Fatalf("live runner challenge provider=%T", runner.challengeProvider)
+		}
+	})
+
+	t.Run("explicit challenge provider takes precedence", func(t *testing.T) {
+		injected := &recordingChallengeProvider{}
+		options := baseOptions()
+		options.EnableLiveChallenge = true
+		options.ChallengeProvider = injected
+		runner, err := NewRunner(databaseHandle, options)
+		if err != nil {
+			t.Fatalf("create runner with explicit challenge provider: %v", err)
+		}
+		if runner.challengeProvider != injected {
+			t.Fatalf("explicit challenge provider replaced by %T", runner.challengeProvider)
+		}
 	})
 
 	t.Run("live requires secret resolver", func(t *testing.T) {

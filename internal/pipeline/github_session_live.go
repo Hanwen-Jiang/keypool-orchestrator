@@ -108,6 +108,7 @@ func (runner *Runner) runGitHubSessionProductionLive(
 	}
 	contractLeases := make([]contracts.ResourceLease, 0, len(leased))
 	var mailboxLease contracts.ResourceLease
+	var browserProxyLease *contracts.ResourceLease
 	for _, item := range leased {
 		contractLease, err := workerLease(item.Lease)
 		if err != nil {
@@ -116,6 +117,10 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		contractLeases = append(contractLeases, contractLease)
 		if contractLease.ResourceType == "mailbox" {
 			mailboxLease = contractLease
+		}
+		if contractLease.ResourceType == "proxy" {
+			leaseCopy := contractLease
+			browserProxyLease = &leaseCopy
 		}
 	}
 
@@ -159,6 +164,11 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		TransientSecrets: map[string]string{}, Leases: contractLeases,
 	}
 	var result contracts.JobResult
+	browserProxy := BrowserProxyBinding{Policy: config.Browser.ProxyPolicy, Lease: browserProxyLease}
+	if config.Browser.ProxyResourceID != "" {
+		proxyReferenceCopy := proxyReference
+		browserProxy.SecretReference = &proxyReferenceCopy
+	}
 	err = runWithGitHubOTPBroker(ctx, GitHubOTPBrokerInput{
 		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask,
 		Purpose: attemptbroker.PurposeGitHubSignup,
@@ -167,7 +177,8 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		IdentityRef: config.SourceIdentityRef, MailboxLease: mailboxLease,
 		AddressSecretReference: emailReference, Deadline: deadline,
 		Provider: runner.otpProvider, Resolver: runner.secretResolver,
-		Redactor: secrets.NewRedactor(),
+		Redactor:          secrets.NewRedactor(),
+		ChallengeProvider: runner.challengeProvider, BrowserProxy: browserProxy,
 		ApplyUpdates: func(applyContext context.Context, updates []contracts.ResourceUpdate) error {
 			_, err := runner.resources.Apply(applyContext, resources.ApplyInput{
 				JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
@@ -177,9 +188,18 @@ func (runner *Runner) runGitHubSessionProductionLive(
 		},
 	}, func(dispatchContext context.Context, runtimeSecrets map[string][]byte) error {
 		var dispatchErr error
+		dispatchReferences := secretReferences
+		if _, pinnedProxy := runtimeSecrets[githubProxyInput]; pinnedProxy {
+			dispatchReferences = make(map[string]secrets.Reference, len(secretReferences)-1)
+			for name, reference := range secretReferences {
+				if name != githubProxyInput {
+					dispatchReferences[name] = reference
+				}
+			}
+		}
 		result, dispatchErr = runner.dispatch(dispatchContext, workers.DispatchInput{
 			Mode: githubModeLive, Process: runner.githubWorker, Request: request,
-			SecretReferences: secretReferences, RuntimeSecrets: runtimeSecrets,
+			SecretReferences: dispatchReferences, RuntimeSecrets: runtimeSecrets,
 		})
 		return dispatchErr
 	})

@@ -64,6 +64,26 @@ Proxy selection has no runtime fallback: `required` must use the leased proxy,
 mutation, and a failed proxy does not retry direct. Verification/refresh retain
 the stored proxy affinity.
 
+For automated challenge handling, verify that the immutable profile selects
+exactly one installed solver connector. A remote `solver-documented-api`
+selection is valid only for the advertised 2Captcha/YesCaptcha provider/type
+matrix, `proxy_policy=providerless`, and a `direct` browser. A
+`solver-local-supervised` selection requires pre-provisioned absolute
+executable/config paths; it starts lazily on the first supported challenge and,
+when proxy policy is `required`, must receive the same lease and resolved URL as
+the browser. Never configure the local service to choose its own proxy.
+
+The attempt broker gives OTP and challenge operations different single-use
+capabilities. Challenge handling begins only after Node classifies the page and
+extracts a closed site key/metadata bundle. A solution is applied once. An
+unsupported or interactive type, incomplete extraction, missing handler, or a
+challenge that remains after application pauses at `worker.manual-required`;
+do not retry via another provider, switch local/remote mode, change proxy
+identity, or continue direct. Remote/local cancellation and attempt shutdown
+own provider cancel and child-process cleanup. Challenge tokens, fields, task
+IDs, provider text, proxy URLs, and solution artifacts must not appear in logs
+or diagnostic bundles.
+
 Review lifecycle resource updates after each attempt. Active results create or
 replace owner-only session material; login-required results retain the resource
 for operator handling; suspended results quarantine it before the job failure

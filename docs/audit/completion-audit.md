@@ -68,10 +68,15 @@ remain in `docs/progress.md`.
 - The default process and all container paths remain fixture-only. Compose and
   both separate worker wrappers map only exact
   `KEYPOOL_ENABLE_LIVE_WORKERS=1`; live-test authorization remains independent.
-- `site.oauth.consume` remains fixture-only. Production still lacks a closed
-  challenge broker, supervised local solver, Go proxy provider runtime, and
-  Any2API sink family. Docker build/up smoke is also still an external gate on
-  this host.
+- Live GitHub production now composes a closed challenge broker with
+  fixture-proven remote solver lifecycles and an attempt-local supervised
+  solver. OTP and challenge operations use distinct single-use capabilities;
+  supported solutions are applied once with exact browser/solver proxy
+  affinity, while interactive, unsupported, incomplete, or persistent
+  challenges remain manual without fallback.
+- `site.oauth.consume` remains fixture-only. Production still lacks the Go
+  proxy provider/inventory runtime and Any2API/2API sink family. Docker build/up
+  smoke is also still an external gate on this host.
 
 ## Execution Order
 

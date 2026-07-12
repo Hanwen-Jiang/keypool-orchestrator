@@ -56,9 +56,9 @@ type Server struct {
 
 	mutex        sync.Mutex
 	active       net.Conn
-	token        []byte
+	tokens       map[string][]byte
 	issuedTokens [][]byte
-	used         bool
+	used         map[string]bool
 	serveErr     error
 	done         chan struct{}
 }
@@ -78,20 +78,38 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 	if randomSource == nil {
 		randomSource = rand.Reader
 	}
-	token, err := generateCapabilityToken(randomSource)
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("generate attempt broker capability: %w", err)
+	tokens := make(map[string][]byte, 2)
+	for _, operation := range configuredOperations(options) {
+		var token []byte
+		for tokenAttempt := 0; tokenAttempt < 3; tokenAttempt++ {
+			candidate, tokenErr := generateCapabilityToken(randomSource)
+			if tokenErr != nil {
+				wipeTokenMap(tokens)
+				cleanup()
+				return nil, fmt.Errorf("generate attempt broker capability: %w", tokenErr)
+			}
+			if !tokenMapContains(tokens, candidate) {
+				token = candidate
+				break
+			}
+			wipe(candidate)
+		}
+		if len(token) == 0 {
+			wipeTokenMap(tokens)
+			cleanup()
+			return nil, fmt.Errorf("generate distinct attempt broker capability")
+		}
+		tokens[operation] = token
 	}
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
-		wipe(token)
+		wipeTokenMap(tokens)
 		cleanup()
 		return nil, fmt.Errorf("start attempt broker listener: %w", err)
 	}
 	if err := os.Chmod(socketPath, 0o600); err != nil {
 		_ = listener.Close()
-		wipe(token)
+		wipeTokenMap(tokens)
 		cleanup()
 		return nil, fmt.Errorf("restrict attempt broker socket: %w", err)
 	}
@@ -101,10 +119,13 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		brokerDirectory: brokerDirectory, socketPath: socketPath,
 		identityRef: options.IdentityRef, purpose: options.Purpose, deadline: options.Deadline,
 		handler: options.Handler, challengeHandler: options.ChallengeHandler,
-		redactor: options.Redactor, token: token, done: make(chan struct{}),
+		redactor: options.Redactor, tokens: tokens, used: make(map[string]bool, len(tokens)),
+		done: make(chan struct{}),
 	}
 	if server.redactor != nil {
-		server.redactor.AddSecret(server.token)
+		for _, token := range server.tokens {
+			server.redactor.AddSecret(token)
+		}
 	}
 	go server.watchContext()
 	go server.serve()
@@ -112,12 +133,27 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 }
 
 func (server *Server) CapabilityToken() []byte {
-	server.mutex.Lock()
-	defer server.mutex.Unlock()
-	if len(server.token) == 0 {
+	if server == nil {
 		return nil
 	}
-	value := append([]byte(nil), server.token...)
+	operation := OperationChallengeSolve
+	if server.handler != nil {
+		operation = OperationMailOTPPoll
+	}
+	return server.CapabilityTokenFor(operation)
+}
+
+func (server *Server) CapabilityTokenFor(operation string) []byte {
+	if server == nil {
+		return nil
+	}
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	token := server.tokens[operation]
+	if len(token) == 0 {
+		return nil
+	}
+	value := append([]byte(nil), token...)
 	server.issuedTokens = append(server.issuedTokens, value)
 	return value
 }
@@ -192,22 +228,40 @@ func (server *Server) handleConnection(connection net.Conn) {
 		_ = writeFailure(connection, "unsupported_capability", "unsupported")
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(wire.CapabilityToken), server.token) != 1 ||
-		wire.IdentityRef != server.identityRef || wire.Purpose != server.purpose {
+	if !server.authorize(wire) {
 		_ = writeFailure(connection, "invalid_config", "invalid_request")
 		return
 	}
-	if server.used {
-		_ = writeFailure(connection, "invalid_config", "invalid_request")
-		return
-	}
-	server.used = true
 	switch wire.Operation {
 	case OperationMailOTPPoll:
 		server.handleOTP(connection, wire)
 	case OperationChallengeSolve:
 		server.handleChallenge(connection, wire)
 	}
+}
+
+func configuredOperations(options Options) []string {
+	operations := make([]string, 0, 2)
+	if options.Handler != nil {
+		operations = append(operations, OperationMailOTPPoll)
+	}
+	if options.ChallengeHandler != nil {
+		operations = append(operations, OperationChallengeSolve)
+	}
+	return operations
+}
+
+func (server *Server) authorize(wire wireRequest) bool {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	token := server.tokens[wire.Operation]
+	if len(token) == 0 || subtle.ConstantTimeCompare([]byte(wire.CapabilityToken), token) != 1 ||
+		wire.IdentityRef != server.identityRef || wire.Purpose != server.purpose ||
+		server.used[wire.Operation] {
+		return false
+	}
+	server.used[wire.Operation] = true
+	return true
 }
 
 func (server *Server) handleOTP(connection net.Conn, wire wireRequest) {
@@ -908,12 +962,29 @@ func (server *Server) setServeError(err error) {
 func (server *Server) wipeTokens() {
 	server.mutex.Lock()
 	defer server.mutex.Unlock()
-	wipe(server.token)
-	server.token = nil
+	wipeTokenMap(server.tokens)
+	server.tokens = nil
+	server.used = nil
 	for _, token := range server.issuedTokens {
 		wipe(token)
 	}
 	server.issuedTokens = nil
+}
+
+func wipeTokenMap(tokens map[string][]byte) {
+	for operation, token := range tokens {
+		wipe(token)
+		delete(tokens, operation)
+	}
+}
+
+func tokenMapContains(tokens map[string][]byte, candidate []byte) bool {
+	for _, token := range tokens {
+		if subtle.ConstantTimeCompare(token, candidate) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func wipe(value []byte) {

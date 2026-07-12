@@ -31,7 +31,9 @@ type Options struct {
 	LeaseTTL            time.Duration
 	OTPProvider         OTPProvider
 	EnableLiveOTP       bool
+	EnableLiveChallenge bool
 	SecretResolver      secrets.Resolver
+	ChallengeProvider   ChallengeProvider
 }
 
 type Runner struct {
@@ -47,6 +49,7 @@ type Runner struct {
 	resources           *resources.Store
 	identities          *identities.Service
 	otpProvider         OTPProvider
+	challengeProvider   ChallengeProvider
 	secretResolver      secrets.Resolver
 }
 
@@ -88,6 +91,7 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 		resources:           resources.NewStore(databaseHandle, resources.StoreOptions{Now: now}),
 		identities:          identities.NewService(databaseHandle, identities.ServiceOptions{Now: now}),
 		otpProvider:         options.OTPProvider,
+		challengeProvider:   options.ChallengeProvider,
 		secretResolver:      options.SecretResolver,
 	}
 	if runner.otpProvider == nil && options.EnableLiveOTP {
@@ -102,6 +106,19 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 			return nil, err
 		}
 		runner.otpProvider = provider
+	}
+	if runner.challengeProvider == nil && options.EnableLiveChallenge {
+		if runner.secretResolver == nil {
+			return nil, fmt.Errorf("live challenge providers require secret resolution")
+		}
+		provider, err := newConfiguredChallengeProvider(configuredChallengeProviderOptions{
+			Process: runner.compatibilityWorker, Dispatch: runner.dispatch,
+			Resolver: runner.secretResolver, Now: runner.now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		runner.challengeProvider = provider
 	}
 	return runner, nil
 }

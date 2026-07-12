@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "solver-local-supervised",
+  "kind": "solver",
+  "version": "1.0.0",
+  "implementation": { "type": "go" },
+  "capabilities": ["solver.create", "solver.poll", "solver.cancel"],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "executable_path",
+      "config_path",
+      "capabilities",
+      "readiness_timeout_ms",
+      "shutdown_timeout_ms",
+      "poll_interval_ms",
+      "max_polls",
+      "max_start_attempts",
+      "proxy_policy"
+    ],
+    "properties": {
+      "executable_path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-keypool-ui": { "label": "Local solver executable", "help": "Use an absolute pre-provisioned executable path." } },
+      "config_path": { "type": "string", "minLength": 1, "maxLength": 4096, "x-keypool-ui": { "label": "Local solver config", "help": "Use an absolute owner-only configuration path." } },
+      "arguments": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 4096 }, "x-keypool-ui": { "label": "Local solver arguments", "help": "Optional fixed process arguments.", "unsetAllowed": true } },
+      "capabilities": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "enum": ["turnstile"] }, "x-keypool-ui": { "label": "Local solver capabilities", "help": "Enable only locally contract-verified challenge types." } },
+      "readiness_timeout_ms": { "type": "integer", "minimum": 20, "maximum": 30000, "x-keypool-ui": { "label": "Readiness timeout", "help": "Bound local health readiness in milliseconds." } },
+      "shutdown_timeout_ms": { "type": "integer", "minimum": 20, "maximum": 10000, "x-keypool-ui": { "label": "Shutdown timeout", "help": "Bound graceful process-group shutdown in milliseconds." } },
+      "poll_interval_ms": { "type": "integer", "minimum": 5, "maximum": 10000, "x-keypool-ui": { "label": "Poll interval", "help": "Bound result polling cadence in milliseconds." } },
+      "max_polls": { "type": "integer", "minimum": 1, "maximum": 600, "x-keypool-ui": { "label": "Poll limit", "help": "Set the hard local result polling ceiling." } },
+      "max_start_attempts": { "type": "integer", "minimum": 1, "maximum": 3, "x-keypool-ui": { "label": "Startup attempts", "help": "Set the hard process startup ceiling." } },
+      "proxy_policy": { "type": "string", "enum": ["providerless", "required"], "x-keypool-ui": { "label": "Local solver proxy policy", "help": "Use direct mode or require the exact browser proxy lease." } }
+    }
+  },
+  "secretFields": [],
+  "healthCheck": { "taskType": "solver.health", "timeoutMs": 5000 }
+}

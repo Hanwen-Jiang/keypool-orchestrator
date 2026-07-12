@@ -1,6 +1,11 @@
 'use strict';
 
-const { BROKER_TOKEN_INPUT, pollOTP } = require('../broker/client');
+const {
+  BROKER_TOKEN_INPUT,
+  CHALLENGE_BROKER_TOKEN_INPUT,
+  pollOTP,
+  solveChallenge,
+} = require('../broker/client');
 const { registerWithPlaywright } = require('../github/playwright-register');
 const {
   refreshWithPlaywright,
@@ -28,7 +33,7 @@ const DEFAULT_LIVE_FACTORIES = Object.freeze({
 });
 
 function liveProduceDependencies({ request, readiness, registerSecret }) {
-  return {
+  const dependencies = {
     registerBrowser: (input) => registerWithPlaywright({
       ...input,
       executablePath: readiness.chromiumExecutable,
@@ -45,6 +50,22 @@ function liveProduceDependencies({ request, readiness, registerSecret }) {
       registerSecret,
     }),
   };
+  const challengeToken = request.transientSecrets[CHALLENGE_BROKER_TOKEN_INPUT];
+  if (typeof challengeToken === 'string' && challengeToken) {
+    dependencies.solveChallenge = ({ identityRef, purpose, challenge, deadline, signal }) => (
+      solveChallenge({
+        runDirectory: request.runDirectory,
+        capabilityToken: challengeToken,
+        identityRef,
+        purpose,
+        challenge,
+        deadline,
+        signal,
+        registerSecret,
+      })
+    );
+  }
+  return dependencies;
 }
 
 function liveVerifyDependencies({ request, readiness }) {

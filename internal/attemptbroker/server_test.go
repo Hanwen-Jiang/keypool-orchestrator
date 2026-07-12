@@ -187,6 +187,75 @@ func TestBrokerSolvesClosedChallengeOnceAndRedactsTypedResults(t *testing.T) {
 	}
 }
 
+func TestBrokerIssuesIndependentSingleUseTokensForOTPAndChallenge(t *testing.T) {
+	runDirectory := brokerRunDirectory(t)
+	var otpCalls atomic.Int32
+	var challengeCalls atomic.Int32
+	server, err := Start(context.Background(), Options{
+		RunDirectory: runDirectory,
+		IdentityRef:  "identity-broker",
+		Purpose:      PurposeGitHubSignup,
+		Deadline:     time.Now().Add(2 * time.Second),
+		Random: bytes.NewReader(append(
+			append(
+				bytes.Repeat([]byte{0x3d}, capabilityTokenBytes),
+				bytes.Repeat([]byte{0x3d}, capabilityTokenBytes)...,
+			),
+			bytes.Repeat([]byte{0x4e}, capabilityTokenBytes)...,
+		)),
+		Handler: func(context.Context, Request) ([]byte, error) {
+			otpCalls.Add(1)
+			return []byte("86427531"), nil
+		},
+		ChallengeHandler: func(context.Context, ChallengeRequest) (ChallengeSolution, error) {
+			challengeCalls.Add(1)
+			return ChallengeSolution{Kind: SolutionToken, Token: []byte("FIXTURE.CHALLENGE.TOKEN")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("start dual-operation broker: %v", err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	otpToken := server.CapabilityTokenFor(OperationMailOTPPoll)
+	challengeToken := server.CapabilityTokenFor(OperationChallengeSolve)
+	if len(otpToken) == 0 || len(challengeToken) == 0 || bytes.Equal(otpToken, challengeToken) {
+		t.Fatalf("operation tokens were not independently generated")
+	}
+
+	challenge := Challenge{
+		SchemaVersion: "v1", Type: ChallengeTurnstile,
+		WebsiteURL: "https://github.com/signup", SiteKey: "0x4AAAAAAFixtureKey",
+	}
+	crossed := exchangeBrokerFrame(
+		t, server.SocketPath(),
+		challengeRequestFrame(otpToken, "identity-broker", PurposeGitHubSignup, challenge),
+	)
+	if crossed.OK || crossed.Error == nil || crossed.Error.ReasonCode != "invalid_request" {
+		t.Fatalf("cross-operation token response=%#v", crossed)
+	}
+	solved := exchangeBrokerFrame(
+		t, server.SocketPath(),
+		challengeRequestFrame(challengeToken, "identity-broker", PurposeGitHubSignup, challenge),
+	)
+	if !solved.OK || solved.Solution == nil || solved.Solution.Token != "FIXTURE.CHALLENGE.TOKEN" {
+		t.Fatalf("challenge response=%#v", solved)
+	}
+	replayed := exchangeBrokerFrame(
+		t, server.SocketPath(),
+		challengeRequestFrame(challengeToken, "identity-broker", PurposeGitHubSignup, challenge),
+	)
+	if replayed.OK || replayed.Error == nil || replayed.Error.ReasonCode != "invalid_request" {
+		t.Fatalf("replayed challenge response=%#v", replayed)
+	}
+	otp := exchangeBrokerFrame(t, server.SocketPath(), requestFrame(otpToken, PurposeGitHubSignup))
+	if !otp.OK || otp.Code != "86427531" {
+		t.Fatalf("OTP response=%#v", otp)
+	}
+	if otpCalls.Load() != 1 || challengeCalls.Load() != 1 {
+		t.Fatalf("provider calls OTP=%d challenge=%d", otpCalls.Load(), challengeCalls.Load())
+	}
+}
+
 func TestBrokerRejectsInvalidChallengeShapesBeforeProvider(t *testing.T) {
 	valid := Challenge{
 		SchemaVersion: "v1", Type: ChallengeTurnstile,

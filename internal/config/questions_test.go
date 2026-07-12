@@ -101,6 +101,11 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"solver.create_endpoint",
 		"solver.poll_endpoint",
 		"solver.cancel_endpoint",
+		"solver.allow_insecure_http",
+		"solver.timeout_ms",
+		"solver.poll_interval_ms",
+		"solver.max_polls",
+		"solver.max_response_bytes",
 		"solver.proxy_policy",
 		"sites.fixture.discovery.api_key_ref",
 		"sites.fixture.discovery.session_ref",
@@ -206,7 +211,7 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		t.Fatalf("site selection metadata=%#v", selectedSites)
 	}
 	capabilities := byID["solver.capabilities"]
-	if !capabilities.Multiple || len(capabilities.Options) != 7 {
+	if !capabilities.Multiple || len(capabilities.Options) != 3 {
 		t.Fatalf("solver capability metadata=%#v", capabilities)
 	}
 	for _, id := range []string{
@@ -217,6 +222,41 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		if question := byID[id]; !question.Secret {
 			t.Fatalf("GitHub secret question metadata %s=%#v", id, question)
 		}
+	}
+}
+
+func TestSupervisedLocalSolverConnectorGeneratesOnlyClosedRuntimeQuestions(t *testing.T) {
+	contribution, err := ContributionFromConnector(
+		"solver", readCatalogDocument(t, "connectors", "solver-local.json"),
+	)
+	if err != nil {
+		t.Fatalf("load local solver contribution: %v", err)
+	}
+	questions, err := GenerateQuestions([]Contribution{contribution})
+	if err != nil {
+		t.Fatalf("generate local solver questions: %v", err)
+	}
+	byID := make(map[string]Question, len(questions))
+	for _, question := range questions {
+		byID[question.ID] = question
+	}
+	for _, id := range []string{
+		"solver.executable_path", "solver.config_path", "solver.arguments",
+		"solver.capabilities", "solver.readiness_timeout_ms", "solver.shutdown_timeout_ms",
+		"solver.poll_interval_ms", "solver.max_polls", "solver.max_start_attempts",
+		"solver.proxy_policy",
+	} {
+		if _, exists := byID[id]; !exists {
+			t.Errorf("missing local solver question %q", id)
+		}
+	}
+	capabilities := byID["solver.capabilities"]
+	if !capabilities.Multiple || len(capabilities.Options) != 1 ||
+		capabilities.Options[0].ID != "turnstile" {
+		t.Fatalf("local solver capability metadata=%#v", capabilities)
+	}
+	if byID["solver.config_path"].Secret {
+		t.Fatal("local solver config path was treated as resolved secret material")
 	}
 }
 

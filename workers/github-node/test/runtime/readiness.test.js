@@ -10,6 +10,7 @@ const {
 } = require('../../src/runtime/readiness');
 const { manifest } = require('../../src/manifest');
 const { WorkerServer } = require('../../src/worker');
+const { attemptDependencies } = require('../../src/runtime/dependencies');
 
 test('live readiness is disabled without probing dependencies unless explicitly enabled', () => {
   let probes = 0;
@@ -275,6 +276,25 @@ test('supported live execution resolves only its task dependency factory', async
   assert.equal(server.messages[0].result.accepted, true);
   assert.equal(server.messages[1].params.message, 'live task started');
   assert.equal(server.messages[2].params.status, 'succeeded');
+});
+
+test('live production exposes challenge solving only with its dedicated runtime token', () => {
+  const request = workerRequest('live');
+  request.transientSecrets['github.broker.token'] = 'OTP_CAPABILITY_FIXTURE';
+  const readiness = { chromiumExecutable: '/fixture/chromium' };
+  const withoutChallenge = attemptDependencies(request, new AbortController().signal, {
+    readiness,
+    registerSecret: () => {},
+  });
+  assert.equal(typeof withoutChallenge.retrieveOTP, 'function');
+  assert.equal(Object.hasOwn(withoutChallenge, 'solveChallenge'), false);
+
+  request.transientSecrets['github.broker.challenge.token'] = 'CHALLENGE_CAPABILITY_FIXTURE';
+  const withChallenge = attemptDependencies(request, new AbortController().signal, {
+    readiness,
+    registerSecret: () => {},
+  });
+  assert.equal(typeof withChallenge.solveChallenge, 'function');
 });
 
 test('worker converts unexpected handler text to a fixed fatal result', async () => {

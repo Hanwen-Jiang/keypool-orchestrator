@@ -116,6 +116,7 @@ test('github.session.produce passes OTP, proxy, browser, deadline, and run direc
     [otpFixture.received.codeInputName]: 'EXAMPLE_BOUNDARY_OTP',
   }, [proxy]);
   let browserInput;
+  let challengeInput;
 
   const result = await produceSession(request, {
     now: fixedNow,
@@ -124,10 +125,19 @@ test('github.session.produce passes OTP, proxy, browser, deadline, and run direc
       assert.equal(input.identityRef, 'identity-boundary');
       return 'EXAMPLE_BOUNDARY_OTP';
     },
+    solveChallenge: async (input) => {
+      challengeInput = input;
+      return { kind: 'token', token: 'EXAMPLE_BOUNDARY_CHALLENGE' };
+    },
     registerBrowser: async (input) => {
       browserInput = input;
       const otp = await input.requestOTP('github-signup');
       assert.equal(otp, 'EXAMPLE_BOUNDARY_OTP');
+      const solution = await input.solveChallenge({
+        schemaVersion: 'v1', type: 'turnstile',
+        websiteURL: 'https://github.com/signup', siteKey: 'fixture-site-key',
+      }, 'github-signup');
+      assert.equal(solution.token, 'EXAMPLE_BOUNDARY_CHALLENGE');
       return {
         browserState: fixtures.registration.active.browserState,
         proxyAffinityRef: 'proxy-fixture',
@@ -138,6 +148,11 @@ test('github.session.produce passes OTP, proxy, browser, deadline, and run direc
   assert.equal(result.status, 'succeeded');
   assert.equal(browserInput.identity.email, 'fixture.boundary@example.invalid');
   assert.equal(typeof browserInput.requestOTP, 'function');
+  assert.equal(typeof browserInput.solveChallenge, 'function');
+  assert.equal(challengeInput.providerTask, 'challenge.solve');
+  assert.equal(challengeInput.identityRef, 'identity-boundary');
+  assert.equal(challengeInput.purpose, 'github-signup');
+  assert.equal(challengeInput.deadline, request.deadline);
   assert.equal(browserInput.proxyLease.leaseId, proxy.leaseId);
   assert.deepEqual(browserInput.browser, { headless: true, locale: 'en-US' });
   assert.equal(browserInput.deadline, request.deadline);

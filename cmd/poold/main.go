@@ -179,6 +179,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			CompatibilityWorker: workerProcesses[1].spec,
 			RunRoot:             absoluteRunRoot, FixtureRoot: realFixtureRoot,
 			SecretResolver: resolver, EnableLiveOTP: *enableLiveWorkers,
+			EnableLiveChallenge: *enableLiveWorkers,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "poold: configure acquisition pipeline: %v\n", err)

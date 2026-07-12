@@ -19,7 +19,7 @@ function manifest(readiness = fixtureReadiness()) {
   return {
     schemaVersion: 'v1',
     workerId: 'github-node',
-    workerVersion: '0.2.0',
+    workerVersion: '0.3.0',
     protocolVersions: [PROTOCOL],
     capabilities: [
       capability('hello.echo'),

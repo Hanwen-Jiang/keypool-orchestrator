@@ -22,10 +22,18 @@ const COOKIE_SELECTORS = [
   'button:has-text("Accept")',
 ];
 const CHALLENGE_SELECTORS = [
-  { type: 'funcaptcha', selector: 'iframe[src*="arkoselabs"]' },
-  { type: 'hcaptcha', selector: 'iframe[src*="hcaptcha.com"]' },
-  { type: 'turnstile', selector: 'iframe[src*="challenges.cloudflare.com"]' },
+  { type: 'funcaptcha', selector: 'iframe[src*="arkoselabs"]', solvable: false },
+  { type: 'hcaptcha', selector: 'iframe[src*="hcaptcha.com"]', solvable: true },
+  { type: 'turnstile', selector: 'iframe[src*="challenges.cloudflare.com"]', solvable: true },
 ];
+const CHALLENGE_WIDGETS = Object.freeze({
+  turnstile: '.cf-turnstile[data-sitekey]',
+  hcaptcha: '.h-captcha[data-sitekey]',
+});
+const CHALLENGE_RESPONSE_INPUTS = Object.freeze({
+  turnstile: ['input[name="cf-turnstile-response"]', 'input[name="cf_chl_response"]'],
+  hcaptcha: ['textarea[name="h-captcha-response"]', 'textarea[name="g-recaptcha-response"]'],
+});
 
 async function registerWithPlaywright(input, dependencies = {}) {
   validateRegistrationInput(input);
@@ -45,6 +53,7 @@ async function registerWithPlaywright(input, dependencies = {}) {
       timeout,
       identity: input.identity,
       requestOTP: input.requestOTP,
+      solveChallenge: input.solveChallenge,
       signal: input.signal,
     }), dependencies);
   } catch (error) {
@@ -61,7 +70,9 @@ async function registerWithPlaywright(input, dependencies = {}) {
   }
 }
 
-async function registerPage({ context, page, proxyAffinityRef, timeout, identity, requestOTP, signal }) {
+async function registerPage({
+  context, page, proxyAffinityRef, timeout, identity, requestOTP, solveChallenge, signal,
+}) {
   assertActive(signal);
   await page.goto(fixedGitHubURL('signup'), {
     waitUntil: 'domcontentloaded',
@@ -82,15 +93,37 @@ async function registerPage({ context, page, proxyAffinityRef, timeout, identity
   await submitCreateAccount(page, timeout);
   assertActive(signal);
 
+  let challengeHandled = false;
   const challenge = await detectChallenge(page, timeout);
-  if (challenge) throw challengeError(page.url(), challenge);
+  if (challenge) {
+    await resolveDetectedChallenge(page, challenge, solveChallenge, timeout, signal);
+    challengeHandled = true;
+  }
   const otpInput = page.locator('#launch-code-0').first();
   try {
     await otpInput.waitFor({ state: 'visible', timeout: timeout(15_000) });
   } catch (_) {
+    assertActive(signal);
     const retryChallenge = await detectChallenge(page, timeout);
-    if (retryChallenge) throw challengeError(page.url(), retryChallenge);
-    classifyGitHubState({ url: page.url(), stage: 'signup', signals: {} });
+    if (retryChallenge) {
+      if (challengeHandled) {
+        throw challengeStateError(classifyGitHubState({
+          url: page.url(), stage: 'signup', signals: { challenge: retryChallenge.type },
+        }));
+      }
+      await resolveDetectedChallenge(page, retryChallenge, solveChallenge, timeout, signal);
+      challengeHandled = true;
+      try {
+        await otpInput.waitFor({ state: 'visible', timeout: timeout(15_000) });
+      } catch (_) {
+        assertActive(signal);
+        throw challengeStateError(classifyGitHubState({
+          url: page.url(), stage: 'signup', signals: { challenge: retryChallenge.type },
+        }));
+      }
+    } else {
+      classifyGitHubState({ url: page.url(), stage: 'signup', signals: {} });
+    }
   }
   classifyGitHubState({ url: page.url(), stage: 'signup', signals: { otpInput: true } });
   const otp = await requestOTP('github-signup');
@@ -230,21 +263,161 @@ async function duplicateEmailVisible(page, timeout) {
 async function detectChallenge(page, timeout) {
   for (const challenge of CHALLENGE_SELECTORS) {
     const locator = page.locator(challenge.selector).first();
-    if (await safeIsVisible(locator, timeout(500))) return challenge.type;
+    if (await safeIsVisible(locator, timeout(500))) return { ...challenge };
   }
-  return '';
+  return null;
 }
 
-function challengeError(url, challengeType) {
+async function resolveDetectedChallenge(page, detected, solveChallenge, timeout, signal) {
   const state = classifyGitHubState({
-    url, stage: 'signup', signals: { challenge: challengeType },
+    url: page.url(), stage: 'signup', signals: { challenge: detected.type },
   });
+  if (!detected.solvable || typeof solveChallenge !== 'function') throw challengeStateError(state);
+  const challenge = await extractClosedChallenge(page, detected);
+  if (!challenge) throw challengeStateError(state);
+  const solution = await solveChallenge(challenge, 'github-signup');
+  assertActive(signal);
+  if (!validTokenSolution(solution)) throw challengeResultError();
+  if (!await applyTokenSolution(page, challenge.type, solution.token, timeout)) {
+    throw challengeStateError(state);
+  }
+}
+
+async function extractClosedChallenge(page, detected) {
+  const websiteURL = closedChallengeWebsiteURL(page.url());
+  if (!websiteURL) return null;
+  const widgetSelector = CHALLENGE_WIDGETS[detected.type];
+  if (!widgetSelector) return null;
+  let siteKey = await readAttribute(page, widgetSelector, 'data-sitekey');
+  const source = await readAttribute(page, detected.selector, 'src');
+  let parsedSource = null;
+  try {
+    parsedSource = source ? new URL(source, websiteURL) : null;
+  } catch (_) {
+    return null;
+  }
+  if (parsedSource && !validChallengeFrameURL(parsedSource, detected.type)) parsedSource = null;
+  if (!siteKey && parsedSource) {
+    siteKey = parsedSource.searchParams.get('sitekey') || parsedSource.searchParams.get('k') || '';
+  }
+  if (!validChallengeText(siteKey, 1024)) return null;
+  const metadata = {};
+  if (detected.type === 'turnstile') {
+    const action = await readAttribute(page, widgetSelector, 'data-action')
+      || (parsedSource && parsedSource.searchParams.get('action'));
+    const cData = await readAttribute(page, widgetSelector, 'data-cdata')
+      || (parsedSource && parsedSource.searchParams.get('cData'));
+    const chlPageData = parsedSource && parsedSource.searchParams.get('chlPageData');
+    if (!appendMetadata(metadata, 'action', action)
+      || !appendMetadata(metadata, 'cData', cData)
+      || !appendMetadata(metadata, 'chlPageData', chlPageData)) return null;
+  }
+  if (detected.type === 'hcaptcha') {
+    const rqdata = await readAttribute(page, widgetSelector, 'data-rqdata')
+      || (parsedSource && parsedSource.searchParams.get('rqdata'));
+    if (!appendMetadata(metadata, 'rqdata', rqdata)) return null;
+  }
+  return {
+    schemaVersion: 'v1',
+    type: detected.type,
+    websiteURL,
+    siteKey,
+    ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+  };
+}
+
+async function readAttribute(page, selector, name) {
+  try {
+    const locator = page.locator(selector).first();
+    if (typeof locator.count === 'function' && await locator.count() === 0) return null;
+    if (typeof locator.getAttribute !== 'function') return null;
+    const value = await locator.getAttribute(name);
+    return typeof value === 'string' && value ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function appendMetadata(metadata, name, value) {
+  if (value === null || value === undefined || value === '') return true;
+  if (!validChallengeText(value, 2048)) return false;
+  metadata[name] = value;
+  return true;
+}
+
+function closedChallengeWebsiteURL(value) {
+  try {
+    const parsed = new URL(value);
+    if (parsed.origin !== 'https://github.com' || parsed.username || parsed.password) return '';
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (_) {
+    return '';
+  }
+}
+
+function validChallengeText(value, maximum) {
+  return typeof value === 'string'
+    && value.length > 0
+    && Buffer.byteLength(value, 'utf8') <= maximum
+    && !/[\u0000-\u001f\u007f]/u.test(value);
+}
+
+function validChallengeFrameURL(parsed, challengeType) {
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  const hostname = parsed.hostname.toLowerCase();
+  if (challengeType === 'turnstile') return hostname === 'challenges.cloudflare.com';
+  if (challengeType === 'hcaptcha') return hostname === 'hcaptcha.com' || hostname.endsWith('.hcaptcha.com');
+  return false;
+}
+
+function validTokenSolution(solution) {
+  return Boolean(solution && typeof solution === 'object' && !Array.isArray(solution))
+    && Object.keys(solution).length === 2
+    && solution.kind === 'token'
+    && validChallengeText(solution.token, 8 * 1024);
+}
+
+async function applyTokenSolution(page, challengeType, token, timeout) {
+  const selectors = CHALLENGE_RESPONSE_INPUTS[challengeType] || [];
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    let count;
+    try {
+      count = typeof locator.count === 'function' ? await locator.count() : 0;
+    } catch (_) {
+      return false;
+    }
+    if (count === 0) continue;
+    try {
+      await locator.evaluate((element, value) => {
+        element.value = value;
+        element.setAttribute('value', value);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, token, { timeout: timeout(10_000) });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function challengeStateError(state) {
   return new AdapterError({
     code: 'github_challenge',
     category: 'manual_required',
     message: 'GitHub challenge requires a configured handler',
     details: { stage: state.stage, challengeType: state.challengeType },
     resumeCheckpoint: 'github.challenge',
+  });
+}
+
+function challengeResultError() {
+  return new AdapterError({
+    code: 'challenge_provider_result',
+    category: 'fatal',
+    message: 'Challenge provider returned an invalid solution',
   });
 }
 
@@ -296,6 +469,7 @@ function validateRegistrationInput(input) {
     || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(identity.username)
     || identity.username.includes('--')
     || typeof input.requestOTP !== 'function'
+    || (input.solveChallenge !== undefined && typeof input.solveChallenge !== 'function')
   ) {
     throw new AdapterError({
       code: 'github_registration_input',

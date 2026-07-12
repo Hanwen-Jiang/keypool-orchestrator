@@ -1,14 +1,17 @@
 package workers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
@@ -80,7 +83,20 @@ func (supervisor *Supervisor) resolveDispatchSecrets(
 }
 
 func validRuntimeSecret(name string, value []byte) bool {
-	if name != strings.Join([]string{"github", "broker", "token"}, ".") || len(value) != 43 {
+	if name == strings.Join([]string{"github", "proxy"}, ".") {
+		if len(value) == 0 || len(value) > 4096 || !utf8.Valid(value) ||
+			bytes.IndexFunc(value, func(character rune) bool {
+				return character < 0x20 || character == 0x7f
+			}) >= 0 {
+			return false
+		}
+		parsed, err := url.Parse(string(value))
+		return err == nil && parsed.Host != "" &&
+			(parsed.Scheme == "http" || parsed.Scheme == "https" || parsed.Scheme == "socks5")
+	}
+	allowedName := name == strings.Join([]string{"github", "broker", "token"}, ".") ||
+		name == strings.Join([]string{"github", "broker", "challenge", "token"}, ".")
+	if !allowedName || len(value) != 43 {
 		return false
 	}
 	for _, character := range value {

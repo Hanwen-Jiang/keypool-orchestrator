@@ -83,6 +83,115 @@ test('known challenge returns a manual checkpoint without solver or screenshot',
   assert.equal(fake.storageStateCalls(), 0);
 });
 
+test('classified Turnstile is solved once and applied once before OTP', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-register-solved-challenge-'));
+  const fake = fakePlaywright({
+    challenge: 'turnstile', challengeSiteKey: '0x4AAAAAAFixtureKey', challengeAction: 'signup',
+  });
+  const observed = [];
+  const input = registrationInput(runDirectory, async () => OTP_VALUE);
+  input.solveChallenge = async (challenge, purpose) => {
+    observed.push({ challenge, purpose, eventCount: fake.events.length });
+    fake.events.push('solve:turnstile');
+    return { kind: 'token', token: 'FIXTURE.CHALLENGE.TOKEN' };
+  };
+
+  await registerWithPlaywright(input, { loadPlaywright: () => fake.playwright });
+
+  assert.equal(observed.length, 1);
+  assert.deepEqual(observed[0].challenge, {
+    schemaVersion: 'v1',
+    type: 'turnstile',
+    websiteURL: 'https://github.com/account_verifications',
+    siteKey: '0x4AAAAAAFixtureKey',
+    metadata: { action: 'signup' },
+  });
+  assert.equal(observed[0].purpose, 'github-signup');
+  assert.equal(fake.events.indexOf('click:create-account') < fake.events.indexOf('solve:turnstile'), true);
+  assert.equal(fake.events.indexOf('solve:turnstile') < fake.events.indexOf('apply:turnstile'), true);
+  assert.equal(fake.applyCalls(), 1);
+  assert.equal(fake.storageStateCalls(), 1);
+});
+
+test('supported challenge without a handler remains manual and is never applied', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-register-no-handler-'));
+  const fake = fakePlaywright({ challenge: 'turnstile', challengeSiteKey: '0x4AAAAAAFixtureKey' });
+
+  await assert.rejects(
+    registerWithPlaywright(registrationInput(runDirectory, async () => OTP_VALUE), {
+      loadPlaywright: () => fake.playwright,
+    }),
+    (error) => error.category === 'manual_required'
+      && error.code === 'github_challenge'
+      && error.resumeCheckpoint === 'github.challenge',
+  );
+  assert.equal(fake.applyCalls(), 0);
+});
+
+test('interactive FunCaptcha remains manual even when a challenge callback exists', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-register-interactive-'));
+  const fake = fakePlaywright({ challenge: 'funcaptcha', challengeSiteKey: 'fixture-public-key' });
+  let solverCalls = 0;
+  const input = registrationInput(runDirectory, async () => OTP_VALUE);
+  input.solveChallenge = async () => {
+    solverCalls += 1;
+    return { kind: 'token', token: 'MUST_NOT_BE_USED' };
+  };
+
+  await assert.rejects(
+    registerWithPlaywright(input, { loadPlaywright: () => fake.playwright }),
+    (error) => error.category === 'manual_required' && error.code === 'github_challenge',
+  );
+  assert.equal(solverCalls, 0);
+  assert.equal(fake.applyCalls(), 0);
+});
+
+test('cancellation returned from challenge solving stops before token application and OTP', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-register-challenge-cancel-'));
+  const fake = fakePlaywright({ challenge: 'turnstile', challengeSiteKey: '0x4AAAAAAFixtureKey' });
+  const controller = new AbortController();
+  let otpCalls = 0;
+  const input = registrationInput(runDirectory, async () => {
+    otpCalls += 1;
+    return OTP_VALUE;
+  });
+  input.signal = controller.signal;
+  input.solveChallenge = async () => {
+    controller.abort();
+    return { kind: 'token', token: 'MUST_NOT_BE_APPLIED' };
+  };
+
+  await assert.rejects(
+    registerWithPlaywright(input, { loadPlaywright: () => fake.playwright }),
+    (error) => error.code === 'cancelled',
+  );
+  assert.equal(fake.applyCalls(), 0);
+  assert.equal(otpCalls, 0);
+  assert.equal(fake.storageStateCalls(), 0);
+});
+
+test('a persisted challenge after token application becomes manual without a second solve', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-register-challenge-persisted-'));
+  const fake = fakePlaywright({
+    challenge: 'turnstile', challengeSiteKey: '0x4AAAAAAFixtureKey',
+    challengePersists: true, otpVisible: false,
+  });
+  let solverCalls = 0;
+  const input = registrationInput(runDirectory, async () => OTP_VALUE);
+  input.solveChallenge = async () => {
+    solverCalls += 1;
+    return { kind: 'token', token: 'FIXTURE.CHALLENGE.TOKEN' };
+  };
+
+  await assert.rejects(
+    registerWithPlaywright(input, { loadPlaywright: () => fake.playwright }),
+    (error) => error.category === 'manual_required' && error.code === 'github_challenge',
+  );
+  assert.equal(solverCalls, 1);
+  assert.equal(fake.applyCalls(), 1);
+  assert.equal(fake.storageStateCalls(), 0);
+});
+
 test('live produce preserves the challenge category and checkpoint without an artifact', async () => {
   const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-live-challenge-result-'));
   const fake = fakePlaywright({ challenge: 'funcaptcha' });
@@ -313,6 +422,8 @@ function fakePlaywright(options = {}) {
   let closeCalls = 0;
   let screenshotCalls = 0;
   let solveCalls = 0;
+  let applyCalls = 0;
+  let challengeSolved = false;
   let signedIn = options.loginRequired !== true;
   const submitAfter = options.submitAfter || 1;
   const otpVisible = options.otpVisible !== false;
@@ -366,7 +477,17 @@ function fakePlaywright(options = {}) {
         if (!visible(selector)) throw new Error('fixture locator is not visible');
       },
       isVisible: async () => visible(selector),
+      count: async () => (exists(selector) ? 1 : 0),
       isEnabled: async () => true,
+      getAttribute: async (name) => attribute(selector, name),
+      evaluate: async (_callback, token) => {
+        if (!exists(selector) || typeof token !== 'string' || !token) {
+          throw new Error('fixture challenge response input is unavailable');
+        }
+        applyCalls += 1;
+        challengeSolved = true;
+        events.push(`apply:${options.challenge}`);
+      },
       fill: async () => {
         events.push(`fill:${locatorKind(selector)}`);
         if (selector.startsWith('#launch-code-')) {
@@ -404,10 +525,10 @@ function fakePlaywright(options = {}) {
       if (selector.toLowerCase().includes('suspended')) return options.finalState === 'suspended';
       return false;
     }
-    if (selector.includes('arkoselabs')) return options.challenge === 'funcaptcha' && submitted > 0;
-    if (selector.includes('hcaptcha.com')) return options.challenge === 'hcaptcha' && submitted > 0;
-    if (selector.includes('challenges.cloudflare.com')) return options.challenge === 'turnstile' && submitted > 0;
-    if (selector === '#launch-code-0') return submitted > 0 && otpVisible && !options.challenge;
+    if (selector.includes('arkoselabs')) return options.challenge === 'funcaptcha' && submitted > 0 && (!challengeSolved || options.challengePersists);
+    if (selector.includes('hcaptcha.com')) return options.challenge === 'hcaptcha' && submitted > 0 && (!challengeSolved || options.challengePersists);
+    if (selector.includes('challenges.cloudflare.com')) return options.challenge === 'turnstile' && submitted > 0 && (!challengeSolved || options.challengePersists);
+    if (selector === '#launch-code-0') return submitted > 0 && otpVisible && (!options.challenge || challengeSolved);
     if (selector.startsWith('#launch-code-')) return submitted > 0 && otpVisible;
     if (selector.includes('cookie') || selector.includes('Reject') || selector.includes('Accept')) return false;
     if (selector.includes('Continue') || selector.includes('continue-to')) return false;
@@ -419,6 +540,32 @@ function fakePlaywright(options = {}) {
     }
     if (selector.includes('Verify')) return currentURL.includes('/sessions/verified-device');
     return true;
+  }
+
+  function exists(selector) {
+    if (selector === '.cf-turnstile[data-sitekey]') return options.challenge === 'turnstile';
+    if (selector === '.h-captcha[data-sitekey]') return options.challenge === 'hcaptcha';
+    if (selector.includes('cf-turnstile-response')) return options.challenge === 'turnstile';
+    if (selector.includes('h-captcha-response') || selector.includes('g-recaptcha-response')) {
+      return options.challenge === 'hcaptcha';
+    }
+    return visible(selector);
+  }
+
+  function attribute(selector, name) {
+    if (name === 'data-sitekey' && (selector.includes('turnstile') || selector.includes('h-captcha'))) {
+      return options.challengeSiteKey || '';
+    }
+    if (name === 'data-action' && selector.includes('turnstile')) return options.challengeAction || null;
+    if (name === 'data-cdata' && selector.includes('turnstile')) return null;
+    if (name === 'data-rqdata' && selector.includes('h-captcha')) return null;
+    if (name === 'src' && selector.includes('challenges.cloudflare.com')) {
+      return `https://challenges.cloudflare.com/widget?k=${encodeURIComponent(options.challengeSiteKey || '')}`;
+    }
+    if (name === 'src' && selector.includes('hcaptcha.com')) {
+      return `https://newassets.hcaptcha.com/captcha/v1/fixture/static/hcaptcha.html?sitekey=${encodeURIComponent(options.challengeSiteKey || '')}`;
+    }
+    return null;
   }
 
   function locatorKind(selector) {
@@ -437,6 +584,7 @@ function fakePlaywright(options = {}) {
     events,
     screenshots: () => screenshotCalls,
     solverCalls: () => solveCalls,
+    applyCalls: () => applyCalls,
     storageStateCalls: () => storageCalls,
     contextCloses: () => closeCalls,
     playwright: {
