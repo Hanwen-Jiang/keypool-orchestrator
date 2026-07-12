@@ -3,12 +3,14 @@ package daemon
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -24,6 +26,10 @@ type SchedulerLoop interface {
 	Run(context.Context) error
 }
 
+type PreflightValidator interface {
+	Check(context.Context, jobs.Job) (*wizard.Checkpoint, error)
+}
+
 type AcquisitionResult struct {
 	Credential   sinks.CredentialRecord
 	Deliveries   []sinks.DeliveryInput
@@ -37,6 +43,7 @@ type Options struct {
 	RetryDelay          time.Duration
 	MaxDeliveryAttempts int
 	Scheduler           SchedulerLoop
+	PreflightValidator  PreflightValidator
 	PollInterval        time.Duration
 }
 
@@ -46,12 +53,13 @@ type RecoverySummary struct {
 }
 
 type Daemon struct {
-	jobs         *jobs.Service
-	outbox       *sinks.Outbox
-	runner       Runner
-	sinkResolver SinkResolver
-	scheduler    SchedulerLoop
-	pollInterval time.Duration
+	jobs               *jobs.Service
+	outbox             *sinks.Outbox
+	runner             Runner
+	sinkResolver       SinkResolver
+	scheduler          SchedulerLoop
+	preflightValidator PreflightValidator
+	pollInterval       time.Duration
 }
 
 func New(databaseHandle *sql.DB, options Options) *Daemon {
@@ -66,10 +74,11 @@ func New(databaseHandle *sql.DB, options Options) *Daemon {
 			RetryDelay:  options.RetryDelay,
 			MaxAttempts: options.MaxDeliveryAttempts,
 		}),
-		runner:       options.Runner,
-		sinkResolver: options.SinkResolver,
-		scheduler:    options.Scheduler,
-		pollInterval: pollInterval,
+		runner:             options.Runner,
+		sinkResolver:       options.SinkResolver,
+		scheduler:          options.Scheduler,
+		preflightValidator: options.PreflightValidator,
+		pollInterval:       pollInterval,
 	}
 }
 
@@ -200,9 +209,12 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 		if daemon.runner == nil {
 			return fmt.Errorf("acquisition runner is not configured")
 		}
-		job, attempt, err := daemon.ensureRunningAttempt(ctx, job)
+		job, attempt, paused, err := daemon.ensureRunningAttempt(ctx, job, true)
 		if err != nil {
 			return err
+		}
+		if paused {
+			return nil
 		}
 		acquired, err := daemon.runner.Run(ctx, job, attempt)
 		if err != nil {
@@ -259,41 +271,86 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 func (daemon *Daemon) ensureRunningAttempt(
 	ctx context.Context,
 	job jobs.Job,
-) (jobs.Job, jobs.Attempt, error) {
+	validatePreflight bool,
+) (jobs.Job, jobs.Attempt, bool, error) {
 	attempt, err := daemon.jobs.LatestAttempt(ctx, job.ID)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
-			return jobs.Job{}, jobs.Attempt{}, err
+			return jobs.Job{}, jobs.Attempt{}, false, err
 		}
 		attempt, err = daemon.jobs.StartAttempt(ctx, job.ID)
 		if err != nil {
-			return jobs.Job{}, jobs.Attempt{}, err
+			return jobs.Job{}, jobs.Attempt{}, false, err
 		}
 	} else if attempt.State != jobs.AttemptStateRunning {
 		attempt, err = daemon.jobs.StartAttempt(ctx, job.ID)
 		if err != nil {
-			return jobs.Job{}, jobs.Attempt{}, err
+			return jobs.Job{}, jobs.Attempt{}, false, err
 		}
 	}
 
 	switch job.State {
 	case workflow.StateQueued:
 		job, err = daemon.transition(ctx, job, attempt.ID, workflow.StatePreflight, "run.preflight")
-		if err == nil {
-			job, err = daemon.transition(ctx, job, attempt.ID, workflow.StateRunning, "run.running")
-		}
 	case workflow.StatePreflight, workflow.StateWaitingResource:
-		job, err = daemon.transition(ctx, job, attempt.ID, workflow.StateRunning, "run.running")
 	case workflow.StateRunning:
+		return job, attempt, false, nil
 	case workflow.StatePaused:
 		err = fmt.Errorf("job %q requires manual resume input", job.ID)
 	default:
 		err = fmt.Errorf("job %q cannot start acquisition from state %s", job.ID, job.State)
 	}
 	if err != nil {
-		return jobs.Job{}, jobs.Attempt{}, err
+		return jobs.Job{}, jobs.Attempt{}, false, err
 	}
-	return job, attempt, nil
+	if validatePreflight && daemon.preflightValidator != nil {
+		checkpoint, err := daemon.preflightValidator.Check(ctx, job)
+		if err != nil {
+			return jobs.Job{}, jobs.Attempt{}, false, err
+		}
+		if checkpoint != nil {
+			document, err := checkpointDocument(*checkpoint)
+			if err != nil {
+				return jobs.Job{}, jobs.Attempt{}, false, err
+			}
+			paused, _, err := daemon.jobs.PauseWithCheckpoint(ctx, jobs.TransitionInput{
+				JobID: job.ID, AttemptID: attempt.ID,
+				Expected: job.State, Target: workflow.StatePaused,
+				Stage: "preflight.stale_option", Severity: jobs.EventSeverityWarn,
+				Category: checkpoint.Category,
+				Message:  "remote option requires repair",
+				Payload: map[string]any{
+					"nodeId":               checkpoint.NodeID,
+					"optionSource":         checkpoint.Question.OptionSource,
+					"optionRevisionSha256": checkpoint.OptionSnapshot.RevisionSHA256,
+				},
+			}, document)
+			if err != nil {
+				return jobs.Job{}, jobs.Attempt{}, false, err
+			}
+			return paused, attempt, true, nil
+		}
+	}
+	job, err = daemon.transition(ctx, job, attempt.ID, workflow.StateRunning, "run.running")
+	if err != nil {
+		return jobs.Job{}, jobs.Attempt{}, false, err
+	}
+	return job, attempt, false, nil
+}
+
+func checkpointDocument(checkpoint wizard.Checkpoint) (map[string]any, error) {
+	if err := checkpoint.Validate(); err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(checkpoint)
+	if err != nil {
+		return nil, fmt.Errorf("encode preflight checkpoint: %w", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		return nil, fmt.Errorf("decode preflight checkpoint document: %w", err)
+	}
+	return document, nil
 }
 
 func (daemon *Daemon) reconcileCommittedResult(ctx context.Context, job jobs.Job) (jobs.Job, error) {
@@ -304,9 +361,12 @@ func (daemon *Daemon) reconcileCommittedResult(ctx context.Context, job jobs.Job
 		}
 		return daemon.transition(ctx, job, attempt.ID, workflow.StateDeliveryPending, "recovery.delivery_pending")
 	}
-	runningJob, attempt, err := daemon.ensureRunningAttempt(ctx, job)
+	runningJob, attempt, paused, err := daemon.ensureRunningAttempt(ctx, job, false)
 	if err != nil {
 		return jobs.Job{}, err
+	}
+	if paused {
+		return jobs.Job{}, fmt.Errorf("committed result cannot pause in preflight")
 	}
 	if attempt.State == jobs.AttemptStateRunning {
 		if _, err := daemon.jobs.FinishAttempt(

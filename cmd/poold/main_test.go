@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/cli"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
@@ -62,6 +64,89 @@ func TestRunRequiresDatabasePath(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "database") {
 		t.Fatalf("missing database error=%q", stderr.String())
+	}
+}
+
+func TestControllerPreflightDetectsLiveSub2APIGroupDrift(t *testing.T) {
+	const adminValue = "FIXTURE_POOLD_PREFLIGHT_ADMIN_VALUE"
+	t.Setenv("FIXTURE_POOLD_PREFLIGHT_ADMIN", adminValue)
+	requests := 0
+	panel := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests++
+		if request.URL.Path != "/api/v1/admin/groups" || request.URL.Query().Get("page_size") != "50" {
+			t.Errorf("poold preflight request=%s", request.URL.String())
+		}
+		if request.Header.Get("x-api-key") != adminValue {
+			t.Errorf("poold preflight credential=%q", request.Header.Get("x-api-key"))
+		}
+		writer.Header().Set("content-type", "application/json")
+		_, _ = writer.Write([]byte(`{"data":{"items":[{"id":"group-new","name":"New Group"}]}}`))
+	}))
+	defer panel.Close()
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(t.TempDir(), "poold-preflight.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open poold preflight database: %v", err)
+	}
+	defer databaseHandle.Close()
+	manifest, err := catalogdata.Connector("sink-sub2api")
+	if err != nil {
+		t.Fatalf("load poold preflight manifest: %v", err)
+	}
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("encode poold preflight manifest: %v", err)
+	}
+	now := time.Date(2026, 7, 12, 12, 30, 0, 0, time.UTC)
+	if _, err := databaseHandle.ExecContext(context.Background(), `
+		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
+		VALUES ('sink-sub2api', 'sink', '1.0.0', ?, ?, ?)`,
+		string(manifestJSON), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("install poold preflight sink: %v", err)
+	}
+	profileValues := map[string]any{
+		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"selected": []any{"sink-sub2api"},
+			"sink-sub2api": map[string]any{
+				"admin_key_ref":     "env://FIXTURE_POOLD_PREFLIGHT_ADMIN",
+				"base_url":          panel.URL,
+				"destination_group": "group-old",
+				"name_template":     "poold-{site}",
+				"upload_mode":       "openai",
+			},
+		},
+	}
+	revision, err := profiles.NewService(
+		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{Now: func() time.Time { return now }},
+	).CreateRevision(context.Background(), "poold-preflight", "v1", profileValues)
+	if err != nil {
+		t.Fatalf("create poold preflight profile: %v", err)
+	}
+	job, err := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: func() time.Time { return now }}).CreateJob(
+		context.Background(), jobs.CreateJobInput{
+			IdempotencyKey: strings.Repeat("4", 64), Protocol: "mail-register",
+			JobType: "site.register", ProfileRevisionID: revision.ID,
+			ResolvedConfig: map[string]any{"config": profileValues},
+		},
+	)
+	if err != nil {
+		t.Fatalf("create poold preflight job: %v", err)
+	}
+	validator, err := newControllerPreflight(databaseHandle)
+	if err != nil {
+		t.Fatalf("configure poold preflight: %v", err)
+	}
+
+	checkpoint, err := validator.Check(context.Background(), job)
+	if err != nil {
+		t.Fatalf("run poold preflight: %v", err)
+	}
+	if requests != 1 || checkpoint == nil ||
+		checkpoint.NodeID != "sinks.sink-sub2api.destination_group" {
+		t.Fatalf("poold preflight requests=%d checkpoint=%#v", requests, checkpoint)
 	}
 }
 

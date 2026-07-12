@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -94,6 +97,80 @@ func TestOutboxRetryDoesNotRerunWorker(t *testing.T) {
 	}
 	assertDaemonTableCount(t, databaseHandle, "credentials", 1)
 	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 1)
+}
+
+func TestPreflightStaleOptionPausesBeforeRunnerMutation(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	ctx := context.Background()
+	profileValues := map[string]any{
+		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"panel": map[string]any{"destination_group": "group-old"},
+		},
+	}
+	profileJSON, err := json.Marshal(profileValues)
+	if err != nil {
+		t.Fatalf("encode daemon stale profile: %v", err)
+	}
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES ('profile-revision-stale', 'stale', 'v1', ?, ?, ?)`,
+		string(profileJSON), strings.Repeat("e", 64), daemonTestTime.Format(time.RFC3339Nano),
+	)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job, err := jobService.CreateJob(ctx, jobs.CreateJobInput{
+		IdempotencyKey: strings.Repeat("8", 64), Protocol: "mail-register",
+		JobType: "site.register", ProfileRevisionID: "profile-revision-stale",
+		ResolvedConfig: map[string]any{
+			"targetId": "site-fixture", "config": profileValues,
+			"trigger": map[string]any{"source": "manual-cli"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create daemon stale job: %v", err)
+	}
+	question := keyconfig.Question{
+		ID: "sinks.panel.destination_group", SourceID: "sink-fixture",
+		Type: "string", Label: "Destination group", Help: "Select a live group.",
+		Required: true, OptionSource: "sinks.panel.groups",
+	}
+	checkpoint := &wizard.Checkpoint{
+		Category: workflow.ErrorStaleRemoteConfig, NodeID: question.ID, Question: question,
+		ProfileName: "stale", ProfileRevisionID: "profile-revision-stale", SchemaVersion: "v1",
+		ProfileValues: profileValues, RunValues: profileValues,
+		OptionSnapshot: keyconfig.OptionSnapshot{
+			Source: question.OptionSource, RevisionSHA256: strings.Repeat("9", 64),
+			FetchedAt: daemonTestTime, Options: []keyconfig.Option{{ID: "group-new", Name: "New Group"}},
+		},
+	}
+	if err := checkpoint.Validate(); err != nil {
+		t.Fatalf("validate daemon stale checkpoint: %v", err)
+	}
+	validator := &fakePreflightValidator{checkpoint: checkpoint}
+	runner := &fakeRunner{}
+	controller := New(databaseHandle, Options{
+		Runner: runner, SinkResolver: staticSinkResolver{"sink-fixture": &daemonSink{}},
+		PreflightValidator: validator, Now: clock.Now,
+	})
+
+	if err := controller.RunJob(ctx, job.ID); err != nil {
+		t.Fatalf("run stale preflight job: %v", err)
+	}
+	if runner.Calls() != 0 || validator.calls != 1 {
+		t.Fatalf("stale preflight runner calls=%d validator calls=%d", runner.Calls(), validator.calls)
+	}
+	paused, err := jobService.GetJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("load daemon paused checkpoint: %v", err)
+	}
+	if paused.State != workflow.StatePaused || paused.CheckpointJSON == "" {
+		t.Fatalf("daemon stale job=%#v", paused)
+	}
+	decoded, err := wizard.DecodeCheckpoint(paused.CheckpointJSON)
+	if err != nil || decoded.NodeID != question.ID {
+		t.Fatalf("decode daemon checkpoint=%#v error=%v", decoded, err)
+	}
 }
 
 func TestServeRunsSchedulerUntilContextCancellation(t *testing.T) {
@@ -285,6 +362,19 @@ func (clock *daemonClock) Advance(duration time.Duration) {
 type fakeRunner struct {
 	mutex sync.Mutex
 	calls int
+}
+
+type fakePreflightValidator struct {
+	checkpoint *wizard.Checkpoint
+	calls      int
+}
+
+func (validator *fakePreflightValidator) Check(
+	context.Context,
+	jobs.Job,
+) (*wizard.Checkpoint, error) {
+	validator.calls++
+	return validator.checkpoint, nil
 }
 
 func (runner *fakeRunner) Run(_ context.Context, job jobs.Job, attempt jobs.Attempt) (AcquisitionResult, error) {

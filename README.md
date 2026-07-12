@@ -133,11 +133,14 @@ base URL and admin-key reference are entered, uses bounded HTTP, and refuses
 redirects. An installed adapter without a supported discovery implementation
 returns `unsupported_capability` instead of accepting a guessed value.
 
-When a run is paused with a persisted stale-option checkpoint, `run resume`
-refreshes that one option source and asks only for the replacement field. It
-offers a run-only override or a new immutable profile revision, shows the
-live ID/name diff, and applies nothing until explicit confirmation. Scripts
-may select the mode with `--repair-mode run-only` or
+Before worker execution, `poold` rebuilds remote-option questions from the
+selected installed manifests and compares the run snapshot with fresh live
+options. A missing selection atomically pauses the run with its detection
+snapshot and one-node checkpoint. `run resume` refreshes that source and asks
+only for the replacement field. It offers a run-only override or a new
+immutable profile revision, shows the live ID/name diff, and applies nothing
+until explicit confirmation. Scripts may select the mode with
+`--repair-mode run-only` or
 `--repair-mode new-revision`. REST and MCP resume calls refuse to bypass an
 interactive repair checkpoint.
 

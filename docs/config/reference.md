@@ -98,11 +98,14 @@ automation may use `--config-json` as the explicit advanced bypass.
 
 ## Stale-option run repair
 
-`poolctl run resume <run-id>` inspects a persisted checkpoint before changing
-run state. For `stale_remote_config`, it verifies the checkpoint against the
-immutable profile revision and current run snapshot, refreshes the recorded
-`optionSource`, and asks only the recorded question. The mode can be selected
-interactively or supplied as `--repair-mode run-only|new-revision`.
+Before dispatching a worker, `poold` rebuilds the selected sink/site manifest
+questions and compares configured remote option IDs with fresh snapshots. A
+missing ID atomically records `preflight -> paused`, a sanitized event, and a
+validated one-node checkpoint. `poolctl run resume <run-id>` verifies that
+checkpoint against the immutable profile revision and current run snapshot,
+refreshes the recorded `optionSource`, and asks only the recorded question.
+The mode can be selected interactively or supplied as
+`--repair-mode run-only|new-revision`.
 
 A confirmed run-only repair updates only the run's `config` subtree. A
 confirmed new-revision repair also creates and selects a new immutable profile

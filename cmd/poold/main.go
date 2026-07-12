@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,7 +21,9 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/api"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/pipeline"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/preflight"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
@@ -101,6 +104,11 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	defer databaseHandle.Close()
+	preflightValidator, err := newControllerPreflight(databaseHandle)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "poold: configure option preflight: %v\n", err)
+		return 1
+	}
 
 	triggerService := scheduler.NewTriggerService(databaseHandle, scheduler.TriggerServiceOptions{})
 	schedulerRunner := scheduler.NewRunner(databaseHandle, scheduler.RunnerOptions{
@@ -183,7 +191,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	controller := daemon.New(databaseHandle, daemon.Options{
 		Scheduler: schedulerRunner, Runner: acquisition, SinkResolver: sinkResolver,
-		PollInterval: *pollInterval,
+		PreflightValidator: preflightValidator, PollInterval: *pollInterval,
 	})
 	recovery, err := controller.Recover(ctx)
 	if err != nil {
@@ -271,6 +279,19 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	return 0
+}
+
+func newControllerPreflight(databaseHandle *sql.DB) (daemon.PreflightValidator, error) {
+	discoverer, err := mcp.NewDatabaseOptionDiscoverer(
+		databaseHandle,
+		mcp.DatabaseOptionDiscoveryOptions{
+			SecretResolver: secrets.NewResolver(secrets.ResolverOptions{}),
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return preflight.NewOptionValidator(databaseHandle, discoverer)
 }
 
 func serveControllerHTTP(

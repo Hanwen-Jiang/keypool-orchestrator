@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -17,8 +16,6 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 )
-
-var profileQuestionSegment = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 
 type installedProfileConnector struct {
 	id       string
@@ -419,11 +416,7 @@ func selectedStrings(values map[string]any, path string) ([]string, error) {
 }
 
 func profileInstanceKey(id string) string {
-	if profileQuestionSegment.MatchString(id) {
-		return id
-	}
-	digest := sha256.Sum256([]byte("keypool.profile-instance/v1\x00" + id))
-	return "id-" + hex.EncodeToString(digest[:])[:12]
+	return keyconfig.ProfileInstanceKey(id)
 }
 
 func profileOptionSnapshot(

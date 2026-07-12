@@ -68,7 +68,9 @@ persisting them.
 Typed categories are `transient_network`, `stale_remote_config`,
 `invalid_config`, `unsupported_capability`, `manual_required`, and `fatal`.
 Network failures use bounded retries. Stale configuration pauses at the exact
-wizard node. Manual work is resumable. Terminal attempts are immutable.
+wizard node before worker mutation; the checkpoint stores the validated live
+snapshot and immutable/run identities needed for compare-and-swap repair.
+Manual work is resumable. Terminal attempts are immutable.
 
 ## AI and extension boundary
 
