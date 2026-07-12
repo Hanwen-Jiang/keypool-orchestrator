@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -80,7 +81,77 @@ func ContributionFromSite(prefix string, manifest map[string]any) (Contribution,
 	if !ok {
 		return Contribution{}, fmt.Errorf("site %q keyOptions must be an object", sourceID)
 	}
-	return Contribution{Prefix: prefix, SourceID: sourceID, Schema: schema}, nil
+	secretPaths, err := siteOptionSecretPaths(manifest, schema)
+	if err != nil {
+		return Contribution{}, fmt.Errorf("site %q: %w", sourceID, err)
+	}
+	return Contribution{
+		Prefix: prefix, SourceID: sourceID, Schema: schema, SecretPaths: secretPaths,
+	}, nil
+}
+
+func siteOptionSecretPaths(
+	manifest map[string]any,
+	schema map[string]any,
+) (map[string]struct{}, error) {
+	result := make(map[string]struct{})
+	rawDiscovery, exists := manifest["optionDiscovery"]
+	if !exists {
+		return result, nil
+	}
+	discovery, ok := rawDiscovery.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("optionDiscovery must be an object")
+	}
+	kinds := make([]string, 0, len(discovery))
+	for kind := range discovery {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		rawDeclaration := discovery[kind]
+		declaration, ok := rawDeclaration.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("optionDiscovery.%s must be an object", kind)
+		}
+		credentialPath, _ := declaration["credentialField"].(string)
+		if err := validateSiteOptionProfileField(schema, credentialPath, "string"); err != nil {
+			return nil, fmt.Errorf("optionDiscovery.%s credentialField: %w", kind, err)
+		}
+		result[credentialPath] = struct{}{}
+		if identityPath, _ := declaration["identityField"].(string); identityPath != "" {
+			if err := validateSiteOptionProfileField(schema, identityPath, "string"); err != nil {
+				return nil, fmt.Errorf("optionDiscovery.%s identityField: %w", kind, err)
+			}
+		}
+	}
+	return result, nil
+}
+
+func validateSiteOptionProfileField(
+	schema map[string]any,
+	path string,
+	wantType string,
+) error {
+	if err := validateQuestionPath(path, false); err != nil {
+		return err
+	}
+	current := schema
+	for _, segment := range strings.Split(path, ".") {
+		properties, ok := current["properties"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("profile field %q is not declared", path)
+		}
+		next, ok := properties[segment].(map[string]any)
+		if !ok {
+			return fmt.Errorf("profile field %q is not declared", path)
+		}
+		current = next
+	}
+	if schemaType(current) != wantType {
+		return fmt.Errorf("profile field %q must have type %s", path, wantType)
+	}
+	return nil
 }
 
 func manifestString(document map[string]any, field string) (string, error) {

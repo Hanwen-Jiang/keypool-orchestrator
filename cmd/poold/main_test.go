@@ -10,16 +10,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/cli"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -148,6 +151,171 @@ func TestControllerPreflightDetectsLiveSub2APIGroupDrift(t *testing.T) {
 		checkpoint.NodeID != "sinks.sink-sub2api.destination_group" {
 		t.Fatalf("poold preflight requests=%d checkpoint=%#v", requests, checkpoint)
 	}
+}
+
+func TestControllerPreflightPausesExactStaleSiteOptionBeforeWorkerMutation(t *testing.T) {
+	for _, testCase := range []struct {
+		name           string
+		selectedGroups []any
+		models         []any
+		remoteGroup    string
+		remoteModel    string
+		wantNode       string
+		wantSource     string
+	}{
+		{
+			name: "group removed", selectedGroups: []any{"group-old"}, models: []any{"model-current"},
+			remoteGroup: "group-new", remoteModel: "model-current",
+			wantNode: "sites.fixture-site.selected_groups", wantSource: "sites.fixture-site.groups",
+		},
+		{
+			name: "model removed", selectedGroups: []any{"group-current"}, models: []any{"model-old"},
+			remoteGroup: "group-current", remoteModel: "model-new",
+			wantNode: "sites.fixture-site.models", wantSource: "sites.fixture-site.models",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			const (
+				sessionValue = "session=FIXTURE_POOLD_SITE_SESSION_VALUE"
+				apiKeyValue  = "FIXTURE_POOLD_SITE_API_KEY_VALUE"
+			)
+			t.Setenv("FIXTURE_POOLD_SITE_SESSION", sessionValue)
+			t.Setenv("FIXTURE_POOLD_SITE_API_KEY", apiKeyValue)
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				requests = append(requests, request.URL.RequestURI())
+				writer.Header().Set("content-type", "application/json")
+				switch request.URL.RequestURI() {
+				case "/api/user/self/groups":
+					if request.Header.Get("Cookie") != sessionValue || request.Header.Get("new-api-user") != "42" {
+						t.Errorf("poold site group headers=%#v", request.Header)
+					}
+					_, _ = writer.Write([]byte(`{"success":true,"data":{` +
+						quotedJSON(testCase.remoteGroup) + `:{"desc":"Live Group"}}}`))
+				case "/v1/models":
+					if request.Header.Get("Authorization") != "Bearer "+apiKeyValue {
+						t.Errorf("poold site model headers=%#v", request.Header)
+					}
+					_, _ = writer.Write([]byte(`{"data":[{"id":` +
+						quotedJSON(testCase.remoteModel) + `,"name":"Live Model"}]}`))
+				default:
+					t.Errorf("unexpected poold site option request %s", request.URL.RequestURI())
+					writer.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			databaseHandle, err := database.Open(
+				context.Background(), filepath.Join(t.TempDir(), "poold-site-preflight.db"), database.Options{},
+			)
+			if err != nil {
+				t.Fatalf("open poold site preflight database: %v", err)
+			}
+			defer databaseHandle.Close()
+			manifest, err := catalogdata.Site("fixture-site")
+			if err != nil {
+				t.Fatalf("load poold site preflight manifest: %v", err)
+			}
+			manifest["origins"].(map[string]any)["site"] = server.URL
+			manifest["origins"].(map[string]any)["api"] = server.URL
+			manifestJSON, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatalf("encode poold site preflight manifest: %v", err)
+			}
+			now := time.Date(2026, 7, 12, 13, 0, 0, 0, time.UTC)
+			if _, err := databaseHandle.ExecContext(context.Background(), `
+				INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
+				VALUES ('fixture-site', '1.1.0', ?, ?, ?)`,
+				string(manifestJSON), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+			); err != nil {
+				t.Fatalf("install poold site preflight manifest: %v", err)
+			}
+			profileValues := map[string]any{
+				"protocol": "mail-register",
+				"sites": map[string]any{
+					"selected": []any{"fixture-site"},
+					"fixture-site": map[string]any{
+						"discovery": map[string]any{
+							"session_ref": "env://FIXTURE_POOLD_SITE_SESSION",
+							"user_id":     "42",
+							"api_key_ref": "env://FIXTURE_POOLD_SITE_API_KEY",
+						},
+						"selected_groups": testCase.selectedGroups,
+						"models":          testCase.models,
+					},
+				},
+			}
+			revision, err := profiles.NewService(
+				profiles.NewRepository(databaseHandle), profiles.ServiceOptions{Now: func() time.Time { return now }},
+			).CreateRevision(context.Background(), "poold-site-preflight", "v1", profileValues)
+			if err != nil {
+				t.Fatalf("create poold site preflight profile: %v", err)
+			}
+			jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: func() time.Time { return now }})
+			job, err := jobService.CreateJob(context.Background(), jobs.CreateJobInput{
+				IdempotencyKey: strings.Repeat("7", 64), Protocol: "mail-register",
+				JobType: "site.register", ProfileRevisionID: revision.ID,
+				ResolvedConfig: map[string]any{
+					"targetId": "fixture-site", "config": profileValues,
+					"trigger": map[string]any{"source": "manual-cli"},
+				},
+			})
+			if err != nil {
+				t.Fatalf("create poold site preflight job: %v", err)
+			}
+			validator, err := newControllerPreflight(databaseHandle)
+			if err != nil {
+				t.Fatalf("configure poold site preflight: %v", err)
+			}
+			runner := &countingPreflightRunner{}
+			controller := daemon.New(databaseHandle, daemon.Options{
+				Runner: runner, PreflightValidator: validator, Now: func() time.Time { return now },
+			})
+
+			if err := controller.RunJob(context.Background(), job.ID); err != nil {
+				t.Fatalf("run poold site stale preflight: %v", err)
+			}
+			if !reflect.DeepEqual(requests, []string{"/api/user/self/groups", "/v1/models"}) {
+				t.Fatalf("poold site preflight requests=%#v", requests)
+			}
+			if runner.calls != 0 {
+				t.Fatalf("poold site stale preflight worker mutations=%d", runner.calls)
+			}
+			paused, err := jobService.GetJob(context.Background(), job.ID)
+			if err != nil {
+				t.Fatalf("load poold site paused job: %v", err)
+			}
+			if paused.State != workflow.StatePaused {
+				t.Fatalf("poold site preflight state=%s", paused.State)
+			}
+			checkpoint, err := wizard.DecodeCheckpoint(paused.CheckpointJSON)
+			if err != nil {
+				t.Fatalf("decode poold site checkpoint: %v", err)
+			}
+			if checkpoint.NodeID != testCase.wantNode ||
+				checkpoint.Question.OptionSource != testCase.wantSource {
+				t.Fatalf("poold site checkpoint=%#v", checkpoint)
+			}
+		})
+	}
+}
+
+type countingPreflightRunner struct {
+	calls int
+}
+
+func (runner *countingPreflightRunner) Run(
+	context.Context,
+	jobs.Job,
+	jobs.Attempt,
+) (daemon.AcquisitionResult, error) {
+	runner.calls++
+	return daemon.AcquisitionResult{}, nil
+}
+
+func quotedJSON(value string) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded)
 }
 
 func TestRunStartsPersistentSchedulerAndStopsWithContext(t *testing.T) {

@@ -39,14 +39,67 @@
     "createKey": {
       "method": "POST",
       "path": "/api/token"
+    },
+    "listGroups": {
+      "method": "GET",
+      "path": "/api/user/self/groups"
+    },
+    "listModels": {
+      "method": "GET",
+      "path": "/v1/models"
+    }
+  },
+  "optionDiscovery": {
+    "groups": {
+      "endpoint": "listGroups",
+      "origin": "site",
+      "adapter": "new-api-session-groups",
+      "credentialField": "discovery.session_ref",
+      "identityField": "discovery.user_id"
+    },
+    "models": {
+      "endpoint": "listModels",
+      "origin": "api",
+      "adapter": "openai-bearer-models",
+      "credentialField": "discovery.api_key_ref"
     }
   },
   "keyOptions": {
     "type": "object",
     "additionalProperties": false,
+    "required": ["discovery"],
     "properties": {
+      "discovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["api_key_ref", "session_ref", "user_id"],
+        "properties": {
+          "api_key_ref": {
+            "type": "string",
+            "minLength": 1,
+            "x-keypool-ui": { "secret": true }
+          },
+          "session_ref": {
+            "type": "string",
+            "minLength": 1,
+            "x-keypool-ui": { "secret": true }
+          },
+          "user_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,19}$"
+          }
+        }
+      },
       "name": { "type": "string" },
-      "group": { "type": "string" },
+      "group": {
+        "type": "string",
+        "x-keypool-ui": { "optionSource": "{prefix}.groups" }
+      },
+      "models": {
+        "type": "array",
+        "items": { "type": "string" },
+        "x-keypool-ui": { "optionSource": "{prefix}.models", "unsetAllowed": true }
+      },
       "unlimited": { "type": "boolean" }
     }
   },

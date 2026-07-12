@@ -129,11 +129,14 @@ objects as JSON. Secret questions accept references and use non-echoing input
 on an interactive terminal.
 
 Remote manifest options are resolved only when their question is reached, so
-earlier connection fields are available without resolving secrets into the
-profile. The built-in Sub2API sink discovers live group IDs/names after its
-base URL and admin-key reference are entered, uses bounded HTTP, and refuses
-redirects. An installed adapter without a supported discovery implementation
-returns `unsupported_capability` instead of accepting a guessed value.
+earlier connection fields are available without persisting resolved secrets.
+The built-in Sub2API sink discovers live group IDs/names after its base URL and
+admin-key reference are entered. A SiteManifest may also bind group discovery
+to an authenticated new-api session endpoint and model discovery to an
+OpenAI-compatible bearer endpoint. Both use request-scoped secret references,
+bounded HTTP, and no redirects. An undeclared family, endpoint, response shape,
+or adapter returns `unsupported_capability` instead of accepting a guessed
+value.
 
 Before worker execution, `poold` rebuilds remote-option questions from the
 selected installed manifests and compares the run snapshot with fresh live

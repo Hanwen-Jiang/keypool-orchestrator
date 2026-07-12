@@ -136,6 +136,33 @@ func TestGitHubOAuthFixtureEmbedsValidSiteManifest(t *testing.T) {
 	}
 }
 
+func TestSiteManifestOptionDiscoveryUsesClosedAuthenticatedAdapters(t *testing.T) {
+	schema := compileSchema(t, "site-manifest")
+	base := readExample(t, "valid", "site-manifest").(map[string]any)
+	base["endpoints"].(map[string]any)["listGroups"] = map[string]any{
+		"method": "GET", "path": "/api/user/self/groups",
+	}
+	base["optionDiscovery"] = map[string]any{
+		"groups": map[string]any{
+			"endpoint": "listGroups", "origin": "site", "adapter": "new-api-session-groups",
+			"credentialField": "discovery.session_ref", "identityField": "discovery.user_id",
+		},
+	}
+	if err := schema.Validate(base); err != nil {
+		t.Fatalf("authenticated site option discovery rejected: %v", err)
+	}
+	base["optionDiscovery"].(map[string]any)["groups"].(map[string]any)["adapter"] = "manifest-selected-code"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("unknown site option adapter accepted")
+	}
+	groups := base["optionDiscovery"].(map[string]any)["groups"].(map[string]any)
+	groups["adapter"] = "new-api-session-groups"
+	groups["credentialField"] = "discovery.session"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("site option credential field without _ref suffix accepted")
+	}
+}
+
 func TestLoadV1RejectsUnknownSchema(t *testing.T) {
 	if _, err := LoadV1("unknown-contract"); err == nil {
 		t.Fatal("unknown schema accepted")

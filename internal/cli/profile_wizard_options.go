@@ -10,6 +10,7 @@ import (
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/siteoptions"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -26,6 +27,7 @@ type profileOptionResolver struct {
 	secretResolver secrets.Resolver
 	client         *http.Client
 	sinksByPrefix  map[string]installedProfileConnector
+	sitesByPrefix  map[string]installedProfileSite
 }
 
 func newProfileOptionResolver(
@@ -56,9 +58,13 @@ func newProfileOptionResolver(
 			sinksByPrefix["sinks."+profileInstanceKey(id)] = connector
 		}
 	}
+	sitesByPrefix := make(map[string]installedProfileSite, len(planner.sites))
+	for id, site := range planner.sites {
+		sitesByPrefix["sites."+profileInstanceKey(id)] = site
+	}
 	return &profileOptionResolver{
 		now: now, secretResolver: options.SecretResolver, client: &client,
-		sinksByPrefix: sinksByPrefix,
+		sinksByPrefix: sinksByPrefix, sitesByPrefix: sitesByPrefix,
 	}, nil
 }
 
@@ -67,9 +73,24 @@ func (resolver *profileOptionResolver) Resolve(
 	source string,
 	values map[string]any,
 ) (keyconfig.OptionSnapshot, error) {
-	prefix, found := strings.CutSuffix(source, ".groups")
+	prefix, kind, found := profileOptionSourceParts(source)
+	if site, installed := resolver.sitesByPrefix[prefix]; found && installed {
+		discoverer, err := siteoptions.NewDiscoverer(site.manifest, prefix, siteoptions.Options{
+			SecretResolver: resolver.secretResolver,
+			Client:         resolver.client,
+			Timeout:        profileOptionDiscoveryTimeout,
+		})
+		if err != nil {
+			return keyconfig.OptionSnapshot{}, err
+		}
+		remoteOptions, err := discoverer.Discover(ctx, source, values)
+		if err != nil {
+			return keyconfig.OptionSnapshot{}, err
+		}
+		return profileOptionSnapshot(source, remoteOptions, resolver.now().UTC()), nil
+	}
 	connector, installed := resolver.sinksByPrefix[prefix]
-	if !found || !installed || connector.id != "sink-sub2api" {
+	if !found || kind != "groups" || !installed || connector.id != "sink-sub2api" {
 		return keyconfig.OptionSnapshot{}, &workflow.TypedError{
 			Category: workflow.ErrorUnsupportedCapability,
 			Message:  "installed adapter does not support live option discovery",
@@ -109,4 +130,13 @@ func (resolver *profileOptionResolver) Resolve(
 		optionsForSnapshot = append(optionsForSnapshot, keyconfig.Option{ID: option.ID, Name: option.Name})
 	}
 	return profileOptionSnapshot(source, optionsForSnapshot, resolver.now().UTC()), nil
+}
+
+func profileOptionSourceParts(source string) (string, string, bool) {
+	for _, kind := range []string{"groups", "models"} {
+		if prefix, found := strings.CutSuffix(source, "."+kind); found && prefix != "" {
+			return prefix, kind, true
+		}
+	}
+	return "", "", false
 }

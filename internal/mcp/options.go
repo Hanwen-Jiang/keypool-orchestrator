@@ -17,6 +17,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/siteoptions"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
@@ -93,6 +94,11 @@ func (discoverer *DatabaseOptionDiscoverer) Discover(
 			Field: "profile", Cause: err,
 		}
 	}
+	discoveredSites, err := discoverer.discoverSiteOptions(ctx, profileConfig, fetchedAt)
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, discoveredSites...)
 	rawSinks, exists := profileConfig["sinks"]
 	if !exists {
 		sortOptionSnapshots(result)
@@ -148,6 +154,135 @@ func (discoverer *DatabaseOptionDiscoverer) Discover(
 		result = append(result, newOptionSnapshot("sinks."+name+".groups", options, fetchedAt))
 	}
 	sortOptionSnapshots(result)
+	return result, nil
+}
+
+func (discoverer *DatabaseOptionDiscoverer) discoverSiteOptions(
+	ctx context.Context,
+	profileConfig map[string]any,
+	fetchedAt time.Time,
+) ([]keyconfig.OptionSnapshot, error) {
+	rawSites, exists := profileConfig["sites"]
+	if !exists {
+		return nil, nil
+	}
+	configuredSites, ok := rawSites.(map[string]any)
+	if !ok {
+		return nil, &workflow.TypedError{
+			Category: workflow.ErrorInvalidConfig,
+			Message:  "profile sites config is invalid",
+			Field:    "sites",
+		}
+	}
+	selected, err := selectedOptionIDs(configuredSites["selected"], "sites.selected")
+	if err != nil {
+		return nil, err
+	}
+	var result []keyconfig.OptionSnapshot
+	for _, id := range selected {
+		prefix := "sites." + keyconfig.ProfileInstanceKey(id)
+		var encoded string
+		if err := discoverer.database.QueryRowContext(
+			ctx, `SELECT manifest_json FROM sites WHERE id = ?`, id,
+		).Scan(&encoded); err != nil {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected site is not installed",
+				Field:    "sites.selected",
+			}
+		}
+		var manifest map[string]any
+		if err := json.Unmarshal([]byte(encoded), &manifest); err != nil || manifest == nil {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected site manifest is invalid",
+				Field:    prefix,
+			}
+		}
+		contribution, err := keyconfig.ContributionFromSite(prefix, manifest)
+		if err != nil {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected site manifest is invalid",
+				Field:    prefix,
+			}
+		}
+		questions, err := keyconfig.GenerateQuestions([]keyconfig.Contribution{contribution})
+		if err != nil {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected site option questions are invalid",
+				Field:    prefix,
+			}
+		}
+		sourceSet := make(map[string]struct{})
+		for _, question := range questions {
+			if question.OptionSource == "" {
+				continue
+			}
+			if _, configured := keyconfig.Lookup(profileConfig, question.ID); configured {
+				sourceSet[question.OptionSource] = struct{}{}
+			}
+		}
+		if len(sourceSet) == 0 {
+			continue
+		}
+		adapter, err := siteoptions.NewDiscoverer(manifest, prefix, siteoptions.Options{
+			SecretResolver: discoverer.resolver,
+			Client:         discoverer.client,
+		})
+		if err != nil {
+			return nil, err
+		}
+		sources := make([]string, 0, len(sourceSet))
+		for source := range sourceSet {
+			sources = append(sources, source)
+		}
+		sort.Strings(sources)
+		for _, source := range sources {
+			options, err := adapter.Discover(ctx, source, profileConfig)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, newOptionSnapshot(source, options, fetchedAt))
+		}
+	}
+	return result, nil
+}
+
+func selectedOptionIDs(value any, field string) ([]string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	raw, ok := value.([]any)
+	if !ok {
+		return nil, &workflow.TypedError{
+			Category: workflow.ErrorInvalidConfig,
+			Message:  "selected option IDs must be an array",
+			Field:    field,
+		}
+	}
+	result := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, item := range raw {
+		id, ok := item.(string)
+		if !ok || id == "" {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected option ID is invalid",
+				Field:    field,
+			}
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "selected option IDs contain a duplicate",
+				Field:    field,
+			}
+		}
+		seen[id] = struct{}{}
+		result = append(result, id)
+	}
 	return result, nil
 }
 

@@ -104,6 +104,9 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"solver.poll_endpoint",
 		"solver.cancel_endpoint",
 		"solver.proxy_policy",
+		"sites.fixture.discovery.api_key_ref",
+		"sites.fixture.discovery.session_ref",
+		"sites.fixture.discovery.user_id",
 		"sites.fixture.selected_groups",
 		"sites.fixture.name",
 		"sites.fixture.group",
@@ -171,6 +174,22 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 	if groups.OptionSource != "sinks.panel_a.groups" || groups.Label == "" || groups.Help == "" {
 		t.Fatalf("panel group metadata=%#v", groups)
 	}
+	for _, id := range []string{
+		"sites.fixture.discovery.api_key_ref",
+		"sites.fixture.discovery.session_ref",
+	} {
+		if question := byID[id]; !question.Secret || !question.Required {
+			t.Fatalf("site discovery secret metadata %s=%#v", id, question)
+		}
+	}
+	siteGroups := byID["sites.fixture.selected_groups"]
+	if siteGroups.OptionSource != "sites.fixture.groups" || !siteGroups.Multiple {
+		t.Fatalf("site group metadata=%#v", siteGroups)
+	}
+	siteModels := byID["sites.fixture.models"]
+	if siteModels.OptionSource != "sites.fixture.models" || !siteModels.Multiple {
+		t.Fatalf("site model metadata=%#v", siteModels)
+	}
 	selectedSites := byID["sites.selected"]
 	if selectedSites.OptionSource != "registry.sites" || !selectedSites.Multiple {
 		t.Fatalf("site selection metadata=%#v", selectedSites)
@@ -208,6 +227,48 @@ func TestConnectorSecretFieldsSupportExistingCamelCaseSchema(t *testing.T) {
 		}
 	}
 	t.Fatalf("camelCase secret question was not generated: %#v", questions)
+}
+
+func TestSiteOptionDiscoveryForcesCredentialReferenceQuestionsSecret(t *testing.T) {
+	manifest := readCatalogDocument(t, "sites", "fixture-site.json")
+	keyOptions := manifest["keyOptions"].(map[string]any)
+	discovery := keyOptions["properties"].(map[string]any)["discovery"].(map[string]any)
+	properties := discovery["properties"].(map[string]any)
+	for _, field := range []string{"api_key_ref", "session_ref"} {
+		delete(properties[field].(map[string]any)["x-keypool-ui"].(map[string]any), "secret")
+	}
+	contribution, err := ContributionFromSite("sites.fixture", manifest)
+	if err != nil {
+		t.Fatalf("load site discovery contribution: %v", err)
+	}
+	questions, err := GenerateQuestions([]Contribution{contribution})
+	if err != nil {
+		t.Fatalf("generate site discovery questions: %v", err)
+	}
+	want := map[string]bool{
+		"sites.fixture.discovery.api_key_ref": false,
+		"sites.fixture.discovery.session_ref": false,
+	}
+	for _, question := range questions {
+		if _, tracked := want[question.ID]; tracked {
+			want[question.ID] = question.Secret
+		}
+	}
+	for id, secret := range want {
+		if !secret {
+			t.Errorf("site option credential question %q was not forced secret", id)
+		}
+	}
+}
+
+func TestSiteOptionDiscoveryRejectsMissingCredentialReferenceField(t *testing.T) {
+	manifest := readCatalogDocument(t, "sites", "fixture-site.json")
+	keyOptions := manifest["keyOptions"].(map[string]any)
+	discovery := keyOptions["properties"].(map[string]any)["discovery"].(map[string]any)
+	delete(discovery["properties"].(map[string]any), "session_ref")
+	if _, err := ContributionFromSite("sites.fixture", manifest); err == nil {
+		t.Fatal("site option discovery accepted a missing credential-reference field")
+	}
 }
 
 func readCatalogDocument(t *testing.T, group, name string) map[string]any {

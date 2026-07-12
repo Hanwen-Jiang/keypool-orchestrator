@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
 	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
@@ -110,6 +111,132 @@ func TestDatabaseOptionDiscovererReturnsRegistryAndConfiguredSub2APIOptions(t *t
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing option sources=%#v", want)
+	}
+}
+
+func TestDatabaseOptionDiscovererReturnsSelectedAuthenticatedSiteOptions(t *testing.T) {
+	const (
+		sessionValue = "session=fixture-database-site-session"
+		apiKeyValue  = "fixture-database-site-api-key"
+	)
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request.URL.RequestURI())
+		writer.Header().Set("content-type", "application/json")
+		switch request.URL.RequestURI() {
+		case "/api/user/self/groups":
+			if request.Header.Get("Cookie") != sessionValue || request.Header.Get("new-api-user") != "42" {
+				t.Errorf("database site group headers=%#v", request.Header)
+			}
+			_, _ = writer.Write([]byte(`{"success":true,"data":{"group-b":{"desc":"Beta"},"group-a":{"desc":"Alpha"}}}`))
+		case "/v1/models":
+			if request.Header.Get("Authorization") != "Bearer "+apiKeyValue {
+				t.Errorf("database site model headers=%#v", request.Header)
+			}
+			_, _ = writer.Write([]byte(`{"data":[{"id":"model-b","name":"Model Beta"},{"id":"model-a","name":"Model Alpha"}]}`))
+		default:
+			t.Errorf("unexpected database site option request %s", request.URL.RequestURI())
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(t.TempDir(), "site-options.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open site option database: %v", err)
+	}
+	t.Cleanup(func() { _ = databaseHandle.Close() })
+	manifest, err := catalogdata.Site("fixture-site")
+	if err != nil {
+		t.Fatalf("load site option manifest: %v", err)
+	}
+	manifest["origins"].(map[string]any)["site"] = server.URL
+	manifest["origins"].(map[string]any)["api"] = server.URL
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("encode site option manifest: %v", err)
+	}
+	installedAt := "2026-07-12T05:00:00Z"
+	if _, err := databaseHandle.ExecContext(context.Background(), `
+		INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
+		VALUES ('fixture-site', '1.1.0', ?, ?, ?)`,
+		string(manifestJSON), installedAt, installedAt,
+	); err != nil {
+		t.Fatalf("install site option manifest: %v", err)
+	}
+	resolver := secrets.NewResolver(secrets.ResolverOptions{
+		LookupEnv: func(name string) (string, bool) {
+			switch name {
+			case "FIXTURE_DATABASE_SITE_SESSION":
+				return sessionValue, true
+			case "FIXTURE_DATABASE_SITE_API_KEY":
+				return apiKeyValue, true
+			default:
+				return "", false
+			}
+		},
+	})
+	now := time.Date(2026, 7, 12, 5, 5, 0, 0, time.UTC)
+	discoverer, err := NewDatabaseOptionDiscoverer(databaseHandle, DatabaseOptionDiscoveryOptions{
+		Now: func() time.Time { return now }, SecretResolver: resolver, Client: server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("create database site option discoverer: %v", err)
+	}
+	configJSON, err := json.Marshal(map[string]any{
+		"sites": map[string]any{
+			"selected": []any{"fixture-site"},
+			"fixture-site": map[string]any{
+				"discovery": map[string]any{
+					"session_ref": "env://FIXTURE_DATABASE_SITE_SESSION",
+					"user_id":     "42",
+					"api_key_ref": "env://FIXTURE_DATABASE_SITE_API_KEY",
+				},
+				"selected_groups": []any{"group-old"},
+				"models":          []any{"model-old"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("encode database site option profile: %v", err)
+	}
+	snapshots, err := discoverer.Discover(context.Background(), profiles.Snapshot{ConfigJSON: string(configJSON)})
+	if err != nil {
+		t.Fatalf("discover database-backed site options: %v", err)
+	}
+	if !reflect.DeepEqual(requests, []string{"/api/user/self/groups", "/v1/models"}) {
+		t.Fatalf("database site option requests=%#v", requests)
+	}
+	want := map[string][]keyconfig.Option{
+		"registry.sites": {{ID: "fixture-site", Name: "fixture-site"}},
+		"registry.sinks": nil,
+		"sites.fixture-site.groups": {
+			{ID: "group-a", Name: "Alpha"}, {ID: "group-b", Name: "Beta"},
+		},
+		"sites.fixture-site.models": {
+			{ID: "model-a", Name: "Model Alpha"}, {ID: "model-b", Name: "Model Beta"},
+		},
+	}
+	if len(snapshots) != len(want) {
+		t.Fatalf("database site option snapshots=%#v", snapshots)
+	}
+	encodedSnapshots, err := json.Marshal(snapshots)
+	if err != nil {
+		t.Fatalf("encode database site option snapshots: %v", err)
+	}
+	if strings.Contains(string(encodedSnapshots), sessionValue) || strings.Contains(string(encodedSnapshots), apiKeyValue) {
+		t.Fatalf("database site option snapshots leaked authentication: %s", encodedSnapshots)
+	}
+	for _, snapshot := range snapshots {
+		if snapshot.FetchedAt != now || !reflect.DeepEqual(snapshot.Options, want[snapshot.Source]) {
+			t.Errorf("database site option snapshot=%#v want=%#v", snapshot, want[snapshot.Source])
+		}
+		delete(want, snapshot.Source)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing database site option snapshots=%#v", want)
 	}
 }
 

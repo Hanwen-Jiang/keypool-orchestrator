@@ -98,6 +98,15 @@
       "propertyNames": { "pattern": "^[a-z][A-Za-z0-9._-]{1,63}$" },
       "additionalProperties": { "$ref": "#/$defs/endpoint" }
     },
+    "optionDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "groups": { "$ref": "#/$defs/groupOptionDiscovery" },
+        "models": { "$ref": "#/$defs/modelOptionDiscovery" }
+      }
+    },
     "keyOptions": {
       "type": "object",
       "required": ["type", "properties"],
@@ -132,6 +141,43 @@
         "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
         "path": { "type": "string", "pattern": "^/", "maxLength": 1024 }
       }
+    },
+    "groupOptionDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "origin", "adapter", "credentialField", "identityField"],
+      "properties": {
+        "endpoint": { "$ref": "#/$defs/manifestField" },
+        "origin": { "enum": ["site", "api"] },
+        "adapter": { "const": "new-api-session-groups" },
+        "credentialField": { "$ref": "#/$defs/secretReferenceFieldPath" },
+        "identityField": { "$ref": "#/$defs/profileFieldPath" }
+      }
+    },
+    "modelOptionDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "origin", "adapter", "credentialField"],
+      "properties": {
+        "endpoint": { "$ref": "#/$defs/manifestField" },
+        "origin": { "enum": ["site", "api"] },
+        "adapter": { "const": "openai-bearer-models" },
+        "credentialField": { "$ref": "#/$defs/secretReferenceFieldPath" }
+      }
+    },
+    "manifestField": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$"
+    },
+    "profileFieldPath": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)*$",
+      "maxLength": 256
+    },
+    "secretReferenceFieldPath": {
+      "type": "string",
+      "pattern": "^([A-Za-z][A-Za-z0-9_-]*\\.)*[A-Za-z][A-Za-z0-9_-]*_ref$",
+      "maxLength": 256
     },
     "challenge": {
       "type": "object",

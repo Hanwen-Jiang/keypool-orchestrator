@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -557,6 +558,160 @@ func TestProfileWizardRejectsSub2APIGroupDiscoveryRedirectWithoutPersisting(t *t
 	assertProfileRevisionCount(t, dataDirectory, "guided-redirect", 0)
 }
 
+func TestProfileWizardDiscoversAuthenticatedSiteGroupsAndModels(t *testing.T) {
+	const (
+		sessionValue = "session=FIXTURE_GUIDED_SITE_SESSION_VALUE"
+		apiKeyValue  = "FIXTURE_GUIDED_SITE_API_KEY_VALUE"
+	)
+	requests := make([]string, 0, 2)
+	var site *httptest.Server
+	site = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request.URL.RequestURI())
+		writer.Header().Set("content-type", "application/json")
+		switch request.URL.RequestURI() {
+		case "/api/user/self/groups":
+			if request.Method != http.MethodGet || request.Header.Get("Cookie") != sessionValue ||
+				request.Header.Get("new-api-user") != "42" || request.Header.Get("Origin") != site.URL ||
+				request.Header.Get("Referer") != site.URL+"/keys" {
+				t.Errorf("guided site group request headers=%#v", request.Header)
+			}
+			_, _ = writer.Write([]byte(`{"success":true,"data":{"group-live":{"desc":"Live Group"}}}`))
+		case "/v1/models":
+			if request.Method != http.MethodGet || request.Header.Get("Authorization") != "Bearer "+apiKeyValue {
+				t.Errorf("guided site model request headers=%#v", request.Header)
+			}
+			_, _ = writer.Write([]byte(`{"object":"list","data":[{"id":"model-live","name":"Live Model"}]}`))
+		default:
+			t.Errorf("unexpected guided site request %s", request.URL.RequestURI())
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer site.Close()
+
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+	installCatalogSiteAt(t, dataDirectory, "fixture-site", site.URL)
+	secretDirectory := t.TempDir()
+	sessionReference := writeProfileSecret(t, secretDirectory, "site-session", sessionValue)
+	apiKeyReference := writeProfileSecret(t, secretDirectory, "site-api-key", apiKeyValue)
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(siteOptionGuidedProfileAnswers(
+		dataDirectory, apiKeyReference, sessionReference, "group-live", "model-live", "yes",
+	)))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-site-options"})
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("execute guided site option profile: %v stderr=%s", err, stderr.String())
+	}
+	if !reflect.DeepEqual(requests, []string{"/api/user/self/groups", "/v1/models"}) {
+		t.Fatalf("guided site option requests=%#v", requests)
+	}
+	for _, output := range []string{stdout.String(), stderr.String()} {
+		for _, forbidden := range []string{
+			sessionValue, apiKeyValue, sessionReference, apiKeyReference,
+		} {
+			if strings.Contains(output, forbidden) {
+				t.Fatalf("guided site option output leaked authentication material: %s", output)
+			}
+		}
+	}
+	for _, expected := range []string{
+		"group-live", "Live Group", "model-live", "Live Model", "file://#",
+	} {
+		if !strings.Contains(stderr.String(), expected) {
+			t.Fatalf("guided site option diff omitted %q: %s", expected, stderr.String())
+		}
+	}
+
+	var result profileResult
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &result); err != nil {
+		t.Fatalf("decode guided site option result: %v output=%s", err, stdout.String())
+	}
+	config := replayProfileConfig(t, dataDirectory, result.RevisionID)
+	for path, want := range map[string]any{
+		"sites.fixture-site.discovery.api_key_ref": apiKeyReference,
+		"sites.fixture-site.discovery.session_ref": sessionReference,
+		"sites.fixture-site.discovery.user_id":     "42",
+		"sites.fixture-site.group":                 "group-live",
+	} {
+		got, exists := keyconfig.Lookup(config, path)
+		if !exists || got != want {
+			t.Errorf("guided site option config %s=%#v exists=%t want %#v", path, got, exists, want)
+		}
+	}
+	for path, want := range map[string][]string{
+		"sites.fixture-site.selected_groups": {"group-live"},
+		"sites.fixture-site.models":          {"model-live"},
+	} {
+		got, exists := keyconfig.Lookup(config, path)
+		if !exists || !equalStringValues(got, want) {
+			t.Errorf("guided site option config %s=%#v exists=%t want %#v", path, got, exists, want)
+		}
+	}
+	if strings.Contains(toCanonicalJSON(t, config), sessionValue) ||
+		strings.Contains(toCanonicalJSON(t, config), apiKeyValue) {
+		t.Fatalf("guided site option profile persisted resolved authentication: %#v", config)
+	}
+}
+
+func TestProfileWizardRejectsSiteOptionRedirectWithoutPersisting(t *testing.T) {
+	redirectedRequests := 0
+	target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		redirectedRequests++
+		if request.Header.Get("Cookie") != "" || request.Header.Get("Authorization") != "" ||
+			request.Header.Get("new-api-user") != "" {
+			t.Errorf("site redirect target received authentication headers")
+		}
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	sourceRequests := 0
+	source := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		sourceRequests++
+		http.Redirect(writer, request, target.URL+"/captured", http.StatusTemporaryRedirect)
+	}))
+	defer source.Close()
+
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	installGuidedProfileFixtures(t, dataDirectory)
+	installCatalogSiteAt(t, dataDirectory, "fixture-site", source.URL)
+	secretDirectory := t.TempDir()
+	sessionReference := writeProfileSecret(
+		t, secretDirectory, "redirect-site-session", "session=FIXTURE_REDIRECT_SITE_SESSION",
+	)
+	apiKeyReference := writeProfileSecret(
+		t, secretDirectory, "redirect-site-api-key", "FIXTURE_REDIRECT_SITE_API_KEY",
+	)
+
+	var stdout, stderr bytes.Buffer
+	root := NewRoot(Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	root.SetIn(strings.NewReader(siteOptionGuidedProfileAnswers(
+		dataDirectory, apiKeyReference, sessionReference, "group-never-used", "model-never-used", "yes",
+	)))
+	root.SetArgs([]string{"profile", "create", "--name", "guided-site-redirect"})
+	if err := root.ExecuteContext(context.Background()); err == nil {
+		t.Fatal("guided site option discovery accepted a redirect")
+	}
+	if sourceRequests != 1 || redirectedRequests != 0 {
+		t.Fatalf("site redirect source requests=%d target requests=%d", sourceRequests, redirectedRequests)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("site redirect failure wrote success output: %s", stdout.String())
+	}
+	assertProfileRevisionCount(t, dataDirectory, "guided-site-redirect", 0)
+}
+
 func installGuidedProfileFixtures(t *testing.T, dataDirectory string) {
 	t.Helper()
 	for _, fixture := range []struct {
@@ -649,6 +804,33 @@ func installCatalogConnector(t *testing.T, dataDirectory, id, kind string) {
 	)
 }
 
+func installCatalogSiteAt(t *testing.T, dataDirectory, id, baseURL string) {
+	t.Helper()
+	manifest, err := catalogdata.Site(id)
+	if err != nil {
+		t.Fatalf("load catalog site %q: %v", id, err)
+	}
+	origins := manifest["origins"].(map[string]any)
+	origins["site"] = baseURL
+	origins["api"] = baseURL
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatalf("encode catalog site %q: %v", id, err)
+	}
+	executeCLI(t, dataDirectory,
+		"site", "add", baseURL, "--manifest-json", string(encoded),
+	)
+}
+
+func writeProfileSecret(t *testing.T, directory, name, value string) string {
+	t.Helper()
+	path := filepath.Join(directory, name)
+	if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+		t.Fatalf("write profile secret %s: %v", name, err)
+	}
+	return "file://" + filepath.ToSlash(path)
+}
+
 func guidedProfileAnswers(dataDirectory, allocationEndpoint, confirmation string) string {
 	return strings.Join([]string{
 		"mail-register",
@@ -731,6 +913,40 @@ func sub2APIGuidedProfileAnswers(
 	}, "\n") + "\n"
 }
 
+func siteOptionGuidedProfileAnswers(
+	dataDirectory,
+	apiKeyReference,
+	sessionReference,
+	groupID,
+	modelID,
+	confirmation string,
+) string {
+	return strings.Join([]string{
+		"mail-register",
+		"mail-address-guided",
+		"mail-message-guided",
+		`["fixture-site"]`,
+		`["sink-guided"]`,
+		"immediate",
+		"https://mail-address.guided.invalid/allocate",
+		"env://GUIDED_MAIL_TOKEN",
+		"https://mail-message.guided.invalid/messages",
+		"guided-{site}",
+		filepath.Join(dataDirectory, "guided-records"),
+		apiKeyReference,
+		sessionReference,
+		"42",
+		"",
+		groupID,
+		`["` + modelID + `"]`,
+		"guided-site-key",
+		"",
+		`["` + groupID + `"]`,
+		"",
+		confirmation,
+	}, "\n") + "\n"
+}
+
 func replayProfileConfig(t *testing.T, dataDirectory, revisionID string) map[string]any {
 	t.Helper()
 	databaseHandle, err := database.Open(
@@ -791,4 +1007,13 @@ func equalStringValues(value any, want []string) bool {
 		}
 	}
 	return true
+}
+
+func toCanonicalJSON(t *testing.T, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encode canonical test JSON: %v", err)
+	}
+	return string(encoded)
 }

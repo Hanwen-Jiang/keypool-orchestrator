@@ -45,6 +45,26 @@ Minimal connector slots are:
 | Solver | capabilities, create, poll, cancel |
 | Site | only unsupported registration/auth/key methods |
 
+## Site option discovery
+
+Do not infer that a group or model endpoint is anonymous. A supported
+SiteManifest declares `optionDiscovery`, references an existing GET endpoint,
+selects its `site` or `api` origin, and names one fixed adapter.
+`new-api-session-groups` reads a complete Cookie
+header value through `credentialField` and a numeric user ID through
+`identityField`; `openai-bearer-models` reads a bootstrap API-key reference.
+The referenced profile fields belong in `keyOptions`. `credentialField` must
+end in `_ref`; the controller forces the generated question to be secret even
+when `x-keypool-ui.secret` is omitted.
+
+The controller resolves credentials only for the request, wipes the resolved
+buffer, limits response size and time, refuses redirects, and rejects option
+text that reflects authentication or contains terminal control characters.
+New families, authentication schemes, or response envelopes require sanitized
+HTTP fixtures and a new closed adapter value. Do not use arbitrary
+manifest-selected headers, JSON paths, or code hooks to bypass that review
+boundary.
+
 ## Worker-backed implementation
 
 Workers use newline-delimited JSON-RPC 2.0 over stdio. They must implement

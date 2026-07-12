@@ -85,10 +85,12 @@ external schema references are rejected rather than fetched.
 For a missing manifest `optionSource`, the wizard resolves a snapshot just
 before asking that question and caches it for later questions using the same
 source. Built-in Sub2API group discovery therefore runs only after that sink's
-`base_url` and `admin_key_ref` answers exist. Secret values are resolved for
-the request only; the HTTP client has a 10-second ceiling and does not follow
-redirects. Site group/model sources without an installed production discovery
-adapter fail with `unsupported_capability` rather than becoming free text.
+`base_url` and `admin_key_ref` answers exist. Supported SiteManifest discovery
+similarly runs after its declared authentication-reference fields have been
+answered. Secret values are resolved for one request only; HTTP has a
+10-second ceiling, a 1 MiB response limit, and does not follow redirects.
+Undeclared site families, endpoints, response shapes, and adapters fail with
+`unsupported_capability` rather than becoming free text.
 
 Before persistence, the CLI writes one complete diff to stderr. Secret
 references appear only as their scheme plus a stable fingerprint, and an
@@ -191,6 +193,24 @@ The SiteManifest schema requires origins, panel family, registration state,
 auth methods, OTP stage and sources, challenges, endpoints, key options,
 optional probes, and evidence. `catalog/sites/fixture-site.json` is the complete
 offline example.
+
+`optionDiscovery` is optional and closed. The currently supported declarations
+are:
+
+| Source | Adapter | Authentication | Response |
+| --- | --- | --- | --- |
+| `groups` | `new-api-session-groups` | Complete Cookie header value from `credentialField`, plus the numeric `new-api-user` value from `identityField` | `{"success":true,"data":{...}}` group map or list |
+| `models` | `openai-bearer-models` | Bearer credential from `credentialField` | OpenAI-compatible `{"data":[{"id":"..."}]}` list |
+
+Each declaration names an existing GET entry under `endpoints` and explicitly
+selects `origin: site` or `origin: api`. Its relative profile fields must exist
+under `keyOptions`; `credentialField` must end in
+`_ref` and is always treated as secret even if UI metadata omits that marker.
+Model discovery needs a pre-existing bootstrap API key and does not create
+one. Option IDs/names that contain control characters, exceed their bounds, or
+reflect resolved authentication material are rejected. At daemon preflight,
+only option sources that have a selected value in the exact run snapshot are
+queried, and each source is queried once even when several questions share it.
 
 ## Schedules
 

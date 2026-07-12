@@ -1,7 +1,7 @@
 {
   "schemaVersion": "v1",
   "siteId": "fixture-site",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "origins": {
     "site": "https://fixture-site.invalid",
     "api": "https://api.fixture-site.invalid"
@@ -25,13 +25,40 @@
   ],
   "endpoints": {
     "sendCode": { "method": "POST", "path": "/api/verification" },
-    "createKey": { "method": "POST", "path": "/api/token" }
+    "createKey": { "method": "POST", "path": "/api/token" },
+    "listGroups": { "method": "GET", "path": "/api/user/self/groups" },
+    "listModels": { "method": "GET", "path": "/v1/models" }
+  },
+  "optionDiscovery": {
+    "groups": {
+      "endpoint": "listGroups",
+      "origin": "site",
+      "adapter": "new-api-session-groups",
+      "credentialField": "discovery.session_ref",
+      "identityField": "discovery.user_id"
+    },
+    "models": {
+      "endpoint": "listModels",
+      "origin": "api",
+      "adapter": "openai-bearer-models",
+      "credentialField": "discovery.api_key_ref"
+    }
   },
   "keyOptions": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["selected_groups"],
+    "required": ["discovery", "selected_groups"],
     "properties": {
+      "discovery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["api_key_ref", "session_ref", "user_id"],
+        "properties": {
+          "api_key_ref": { "type": "string", "minLength": 1, "x-keypool-ui": { "label": "Site discovery API key", "help": "Secret reference for authenticated model discovery.", "secret": true } },
+          "session_ref": { "type": "string", "minLength": 1, "x-keypool-ui": { "label": "Site discovery session", "help": "Secret reference containing the authenticated site Cookie header value.", "secret": true } },
+          "user_id": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$", "x-keypool-ui": { "label": "Site discovery user ID", "help": "Authenticated new-api user ID sent through the new-api-user header." } }
+        }
+      },
       "selected_groups": { "type": "array", "minItems": 1, "items": { "type": "string" }, "x-keypool-ui": { "label": "Site groups", "help": "Select one or more live-discovered site groups.", "optionSource": "{prefix}.groups" } },
       "name": { "type": "string", "x-keypool-ui": { "label": "Upstream key name", "help": "Optional adapter-declared key name; unset uses the upstream default.", "unsetAllowed": true } },
       "group": { "type": "string", "x-keypool-ui": { "label": "Key group", "help": "Optional adapter-declared key group.", "optionSource": "{prefix}.groups", "unsetAllowed": true } },
