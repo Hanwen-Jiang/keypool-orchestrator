@@ -37,3 +37,15 @@ func TestRunReturnsFailureWithoutWritingSuccessJSON(t *testing.T) {
 		t.Fatal("unknown command wrote no diagnostic")
 	}
 }
+
+func TestRunExposesManagedProposalCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"proposal", "managed", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("managed proposal help exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if !bytes.Contains(stderr.Bytes(), []byte("--profile-revision")) ||
+		!bytes.Contains(stderr.Bytes(), []byte("--request-file")) ||
+		!bytes.Contains(stderr.Bytes(), []byte("--repository-root")) {
+		t.Fatalf("managed proposal help missing production flags: %s", stderr.String())
+	}
+}

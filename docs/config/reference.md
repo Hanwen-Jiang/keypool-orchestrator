@@ -61,6 +61,58 @@ All executable profiles contain:
 flags take precedence. Profiles without `run.jobType` retain the generic
 `acquire` fallback.
 
+## Embedded LLM profile
+
+The guided wizard may leave the embedded LLM unselected. Once an installed
+`llm` connector is selected, `protocol`, `base_url`, and `model` are required:
+
+```json
+{
+  "connectors": {
+    "llm": "llm-embedded"
+  },
+  "llm": {
+    "protocol": "openai-compatible",
+    "base_url": "https://llm.invalid/v1",
+    "model": "fixture-model",
+    "headers": {
+      "X-Public-Metadata": "fixture"
+    },
+    "secret_headers": {
+      "X-Provider-Token": "env://LLM_PROVIDER_TOKEN"
+    },
+    "api_key_ref": "env://LLM_API_KEY",
+    "timeout_ms": 30000,
+    "max_request_bytes": 1048576,
+    "max_response_bytes": 1048576
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `protocol` | `openai-compatible`, `anthropic`, `gemini`, or `custom-http` |
+| `base_url` | Absolute HTTP(S) provider base URL without query, fragment, or user info |
+| `model` | Provider model identifier |
+| `headers` | Optional non-secret header-name/value map |
+| `secret_headers` | Optional header-name to secret-reference map; the entire map is redacted in wizard output |
+| `api_key_ref` | Optional provider API-key reference |
+| `timeout_ms` | Optional request timeout from 100 through 300000 milliseconds |
+| `max_request_bytes` | Optional encoded request limit from 1024 through 4194304 bytes |
+| `max_response_bytes` | Optional response limit from 1024 through 4194304 bytes |
+| `custom_protocol` | Required only for `custom-http`; declarative method/path, request template/bindings, and response pointers |
+
+`custom_protocol.method` is `POST`, `PUT`, or `PATCH`. Bindings map JSON
+pointers in `request_template` to `model`, `system`, `messages`,
+`max_output_tokens`, or `response_schema`. The response mapping requires
+`text_pointer` and may map model, finish reason, input tokens, and output
+tokens. Paths and pointers are validated by the existing LLM client.
+
+Profile resolution validates the exact revision and currently installed
+manifest without resolving secrets. API keys and secret headers are resolved
+separately for each completion request. The HTTP client enforces configured
+time/body limits and does not follow redirects.
+
 ## Guided profile creation
 
 `poolctl profile create --name <name>` is interactive unless
@@ -217,7 +269,8 @@ require the closed driver/type pair documented above; non-sink manifests may
 not declare a sink driver.
 
 Built-in configuration fields are declared under `catalog/connectors`. They
-cover LLM protocol/base URL/model/headers/timeout/key reference; mail address
+cover LLM protocol/base URL/model/public and secret headers, timeout/body
+limits, key reference, and custom HTTP mapping; mail address
 allocation and retrieval mapping; proxy lease/release; solver capability and
 token reference; local, Sub2API, and custom sinks; and profile trigger policy.
 Those JSON Schemas are authoritative for required, optional, enum, range,

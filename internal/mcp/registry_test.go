@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -174,6 +176,90 @@ func TestFailedVerificationReturnsTypedCodeAndPersistsFailedCheck(t *testing.T) 
 	check, exists := proposal.Verification.Checks[registry.CheckSchema]
 	if !exists || check.Passed {
 		t.Fatalf("persisted failed verification check=%#v exists=%t", check, exists)
+	}
+}
+
+func TestMCPAndDirectVerificationShareLifecycle(t *testing.T) {
+	mcpBase, mcpRegistry, _ := openMCPRegistryServer(t)
+	directBase, directRegistry, _ := openMCPRegistryServer(t)
+	mcpVerifier := &recordingVerificationExecutor{}
+	directVerifier := &recordingVerificationExecutor{}
+	mcpServer, err := NewServer(ServerOptions{
+		Registry: mcpRegistry, Verifier: mcpVerifier,
+		ProposalWorkRoot: mcpBase.proposalWorkRoot,
+	})
+	if err != nil {
+		t.Fatalf("create lifecycle MCP server: %v", err)
+	}
+
+	request := proposalRequestFixture(
+		promptpack.TaskNewSite, "fixture-new-api", "registry/sites/fixture-new-api/1.0.0",
+	)
+	arguments := map[string]any{
+		"proposalId": "proposal-shared-verification", "version": "1.0.0",
+		"request": request, "manifest": readManifestFixture(t, "site-manifest.json"),
+	}
+	if result := callMCPTool(t, mcpServer, "site.draft_manifest", arguments); result.IsError {
+		t.Fatalf("create MCP lifecycle proposal=%#v", result)
+	}
+	if result := callMCPTool(t, directBase, "site.draft_manifest", arguments); result.IsError {
+		t.Fatalf("create direct lifecycle proposal=%#v", result)
+	}
+
+	result := callMCPTool(t, mcpServer, "proposal.validate_schema", map[string]any{
+		"proposalId": "proposal-shared-verification",
+	})
+	if result.IsError {
+		t.Fatalf("MCP lifecycle verification=%#v", result)
+	}
+	directProposal, directExecution, err := RunProposalVerification(
+		context.Background(), directRegistry, directVerifier,
+		"proposal-shared-verification", registry.CheckSchema, nil,
+	)
+	if err != nil {
+		t.Fatalf("direct lifecycle verification: %v", err)
+	}
+	mcpProposal, err := mcpRegistry.GetProposal(context.Background(), "proposal-shared-verification")
+	if err != nil {
+		t.Fatalf("load MCP lifecycle proposal: %v", err)
+	}
+	if !directExecution.Passed || !reflect.DeepEqual(mcpProposal, directProposal) ||
+		!reflect.DeepEqual(mcpVerifier.callsSnapshot(), directVerifier.callsSnapshot()) {
+		t.Fatalf(
+			"shared lifecycle differs\nmcp=%#v\ndirect=%#v\nmcp calls=%#v direct calls=%#v",
+			mcpProposal, directProposal, mcpVerifier.callsSnapshot(), directVerifier.callsSnapshot(),
+		)
+	}
+}
+
+func TestDirectVerificationPersistsFailedCheck(t *testing.T) {
+	server, registryService, _ := openMCPRegistryServer(t)
+	request := proposalRequestFixture(
+		promptpack.TaskNewSite, "fixture-new-api", "registry/sites/fixture-new-api/1.0.0",
+	)
+	if result := callMCPTool(t, server, "site.draft_manifest", map[string]any{
+		"proposalId": "proposal-direct-failed-verification", "version": "1.0.0",
+		"request": request, "manifest": readManifestFixture(t, "site-manifest.json"),
+	}); result.IsError {
+		t.Fatalf("create direct failed-verification proposal=%#v", result)
+	}
+
+	updated, execution, err := RunProposalVerification(
+		context.Background(), registryService, failedVerificationExecutor{},
+		"proposal-direct-failed-verification", registry.CheckSchema, nil,
+	)
+	if !errors.Is(err, errVerificationFailed) || execution.Passed || updated.State != registry.StateDraft {
+		t.Fatalf("direct failed verification proposal=%#v execution=%#v error=%v", updated, execution, err)
+	}
+	persisted, loadErr := registryService.GetProposal(
+		context.Background(), "proposal-direct-failed-verification",
+	)
+	if loadErr != nil {
+		t.Fatalf("load direct failed-verification proposal: %v", loadErr)
+	}
+	check, exists := persisted.Verification.Checks[registry.CheckSchema]
+	if !exists || check.Passed || !reflect.DeepEqual(updated, persisted) {
+		t.Fatalf("direct failed check=%#v exists=%t persisted=%#v", check, exists, persisted)
 	}
 }
 

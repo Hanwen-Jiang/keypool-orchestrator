@@ -9,15 +9,53 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
+    "required": ["protocol", "base_url", "model"],
     "properties": {
-      "protocol": { "type": "string", "enum": ["openai-compatible", "anthropic", "gemini", "custom-http"], "x-keypool-ui": { "label": "LLM protocol", "help": "Optional embedded LLM protocol.", "unsetAllowed": true } },
-      "base_url": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "LLM base URL", "help": "Optional embedded LLM API base URL.", "unsetAllowed": true } },
-      "model": { "type": "string", "x-keypool-ui": { "label": "LLM model", "help": "Optional embedded LLM model identifier.", "unsetAllowed": true } },
-      "headers": { "type": "object", "x-keypool-ui": { "label": "LLM headers", "help": "Optional non-secret custom HTTP headers.", "unsetAllowed": true } },
+      "protocol": { "type": "string", "enum": ["openai-compatible", "anthropic", "gemini", "custom-http"], "x-keypool-ui": { "label": "LLM protocol", "help": "Protocol for the selected embedded LLM connector." } },
+      "base_url": { "type": "string", "format": "uri", "x-keypool-ui": { "label": "LLM base URL", "help": "API base URL for the selected embedded LLM connector." } },
+      "model": { "type": "string", "minLength": 1, "x-keypool-ui": { "label": "LLM model", "help": "Model identifier for the selected embedded LLM connector." } },
+      "headers": { "type": "object", "additionalProperties": { "type": "string" }, "x-keypool-ui": { "label": "LLM headers", "help": "Optional non-secret custom HTTP headers.", "unsetAllowed": true } },
+      "secret_headers": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 }, "x-keypool-ui": { "label": "LLM secret headers", "help": "Optional HTTP header names mapped to secret references.", "secret": true, "unsetAllowed": true } },
       "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 300000, "x-keypool-ui": { "label": "LLM timeout", "help": "Optional embedded LLM timeout in milliseconds.", "unsetAllowed": true } },
-      "api_key_ref": { "type": "string", "x-keypool-ui": { "label": "LLM API key", "help": "Optional secret reference for the embedded LLM.", "secret": true, "unsetAllowed": true } }
-    }
+      "max_request_bytes": { "type": "integer", "minimum": 1024, "maximum": 4194304, "x-keypool-ui": { "label": "LLM request byte limit", "help": "Optional maximum encoded request size.", "unsetAllowed": true } },
+      "max_response_bytes": { "type": "integer", "minimum": 1024, "maximum": 4194304, "x-keypool-ui": { "label": "LLM response byte limit", "help": "Optional maximum response size.", "unsetAllowed": true } },
+      "api_key_ref": { "type": "string", "x-keypool-ui": { "label": "LLM API key", "help": "Optional secret reference for the embedded LLM.", "secret": true, "unsetAllowed": true } },
+      "custom_protocol": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "path", "request_template", "bindings", "response"],
+        "properties": {
+          "method": { "type": "string", "enum": ["POST", "PUT", "PATCH"] },
+          "path": { "type": "string", "minLength": 1 },
+          "request_template": { "type": "object" },
+          "bindings": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "enum": ["model", "system", "messages", "max_output_tokens", "response_schema"] }
+          },
+          "response": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text_pointer"],
+            "properties": {
+              "text_pointer": { "type": "string", "minLength": 1 },
+              "model_pointer": { "type": "string" },
+              "finish_reason_pointer": { "type": "string" },
+              "input_tokens_pointer": { "type": "string" },
+              "output_tokens_pointer": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "allOf": [
+      {
+        "if": { "properties": { "protocol": { "const": "custom-http" } }, "required": ["protocol"] },
+        "then": { "required": ["custom_protocol"] },
+        "else": { "not": { "required": ["custom_protocol"] } }
+      }
+    ]
   },
-  "secretFields": ["/api_key_ref"],
+  "secretFields": ["/api_key_ref", "/secret_headers"],
   "healthCheck": { "taskType": "llm.health", "timeoutMs": 5000 }
 }

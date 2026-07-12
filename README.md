@@ -164,6 +164,39 @@ Store only `env://`, `file://`, `keyring://`, or `docker-secret://` references
 in profile JSON. Resolved values are request-scoped and are not written to
 SQLite, logs, summaries, or diagnostics.
 
+## Managed AI proposals
+
+When an immutable profile selects an installed `llm` connector, create and
+verify a proposal through the production CLI entrypoint:
+
+```bash
+poolctl proposal managed \
+  --profile-revision PROFILE_REVISION_ID \
+  --request-file ./proposal-request.json \
+  --repository-root "$PWD"
+```
+
+The request file supplies proposal identity, subject kind/version, trusted
+task metadata, explicitly untrusted sanitized evidence, and fixture paths. It
+cannot choose an artifact destination; the controller derives the only
+allowed root from the subject kind, ID, and version. The command uses the
+exact revision rather than the default-profile pointer, runs schema, fixture,
+contract, and secret-scan verification, and prints only proposal metadata plus
+the canonical diff. It does not run a live probe.
+
+Installation is a separate explicit action on the same command:
+
+```bash
+poolctl proposal managed \
+  --profile-revision PROFILE_REVISION_ID \
+  --request-file ./proposal-request.json \
+  --repository-root "$PWD" \
+  --install --confirm-install --approval-id APPROVAL_ID
+```
+
+All three installation flags are required together. See
+[`docs/ai-slots.md`](docs/ai-slots.md) for the request contract and lifecycle.
+
 ## Verification
 
 Default checks perform no live registrations or external mutations:

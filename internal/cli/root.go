@@ -6,30 +6,39 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
 	"github.com/spf13/cobra"
 )
 
 type Dependencies struct {
-	DataDirectory string
-	DatabasePath  string
-	Stdout        io.Writer
-	Stderr        io.Writer
-	Random        io.Reader
-	Now           func() time.Time
+	DataDirectory               string
+	DatabasePath                string
+	Stdout                      io.Writer
+	Stderr                      io.Writer
+	Random                      io.Reader
+	Now                         func() time.Time
+	ManagedHTTPClient           *http.Client
+	ManagedSecretResolver       secrets.Resolver
+	ManagedVerificationCommands mcp.FixedCommandRunner
 }
 
 type application struct {
-	dataDirectory    string
-	databaseOverride string
-	stdout           io.Writer
-	stderr           io.Writer
-	random           io.Reader
-	now              func() time.Time
+	dataDirectory               string
+	databaseOverride            string
+	stdout                      io.Writer
+	stderr                      io.Writer
+	random                      io.Reader
+	now                         func() time.Time
+	managedHTTPClient           *http.Client
+	managedSecretResolver       secrets.Resolver
+	managedVerificationCommands mcp.FixedCommandRunner
 }
 
 func NewRoot(dependencies Dependencies) *cobra.Command {
@@ -61,12 +70,15 @@ func NewRoot(dependencies Dependencies) *cobra.Command {
 		now = time.Now
 	}
 	app := &application{
-		dataDirectory:    dataDirectory,
-		databaseOverride: dependencies.DatabasePath,
-		stdout:           stdout,
-		stderr:           stderr,
-		random:           randomSource,
-		now:              now,
+		dataDirectory:               dataDirectory,
+		databaseOverride:            dependencies.DatabasePath,
+		stdout:                      stdout,
+		stderr:                      stderr,
+		random:                      randomSource,
+		now:                         now,
+		managedHTTPClient:           dependencies.ManagedHTTPClient,
+		managedSecretResolver:       dependencies.ManagedSecretResolver,
+		managedVerificationCommands: dependencies.ManagedVerificationCommands,
 	}
 	root := &cobra.Command{
 		Use:           "poolctl",
@@ -85,6 +97,7 @@ func NewRoot(dependencies Dependencies) *cobra.Command {
 		app.newConnectorCommand(),
 		app.newSiteCommand(),
 		app.newProfileCommand(),
+		app.newProposalCommand(),
 		app.newRunCommand(),
 	)
 	return root

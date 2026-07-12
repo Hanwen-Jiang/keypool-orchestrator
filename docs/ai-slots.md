@@ -13,6 +13,79 @@ non-secret headers, secret-header references, API-key reference, timeout,
 request/response byte limits, and optional custom request/response mappings.
 Resolved headers are request-scoped and are never forwarded across redirects.
 
+## Production Managed-AI entrypoint
+
+`poolctl proposal managed` loads one exact immutable profile revision. The
+profile must select an installed connector under `connectors.llm`; the stored
+connector row and manifest must agree on ID, kind, version, schema, HTTP
+implementation, and the `llm.complete` capability. The default-profile pointer
+is never consulted.
+
+The request file is one bounded, non-symlink JSON object. It has this closed
+shape:
+
+```json
+{
+  "schemaVersion": "v1",
+  "proposalId": "proposal-fixture",
+  "subjectKind": "site",
+  "version": "1.0.0",
+  "request": {
+    "schemaVersion": "v1",
+    "requestId": "request-fixture",
+    "task": "new-site",
+    "subjectId": "fixture-site",
+    "targetUrl": "https://site.invalid",
+    "evidence": [
+      {
+        "id": "fixture-evidence",
+        "source": "testdata/fixtures/sites/new-api.json",
+        "mediaType": "application/json",
+        "content": "{\"fixture\":true}"
+      }
+    ],
+    "fixturePaths": ["testdata/fixtures/sites/new-api.json"]
+  }
+}
+```
+
+The file cannot contain `allowedArtifactRoots`. The controller derives exactly
+one root:
+
+| Subject kind | Derived root |
+| --- | --- |
+| `site` | `registry/sites/<subjectId>/<version>` |
+| `connector` | `registry/connectors/<subjectId>/<version>` |
+| `adapter` | `registry/adapters/<subjectId>/<version>` |
+
+Run the workflow with:
+
+```bash
+poolctl proposal managed \
+  --profile-revision PROFILE_REVISION_ID \
+  --request-file /absolute/path/proposal-request.json \
+  --repository-root /absolute/path/keypool-orchestrator \
+  --max-output-tokens 4096
+```
+
+The fixed call chain is:
+
+1. `BuildManagedRequest` with `ProposalDraftSchema`.
+2. One configured LLM completion request.
+3. `ParseProposalDraft` against the unchanged trusted request.
+4. Transactional registry proposal creation.
+5. Schema, fixture, contract, and secret-scan checks in that order.
+6. Canonical registry diff projection.
+
+Managed mode never runs `proposal.live_probe` automatically. A failed check is
+persisted on the draft and stops later checks and installation. By default the
+command leaves a verified proposal uninstalled. Installation requires
+`--install --confirm-install --approval-id ID` together; incomplete intent is
+rejected before the LLM request. Standard output contains only proposal
+identity/state/hash, diff metadata, and optional installation metadata. It
+never contains completion text, artifact content, profile configuration, or
+resolved secrets.
+
 ## Prompt-Pack tasks
 
 Bundled templates cover:

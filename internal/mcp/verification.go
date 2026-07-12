@@ -70,26 +70,56 @@ func (server *Server) executeVerification(
 	} else if input.Approved || input.ApprovalID != "" {
 		return ToolOutput{}, fmt.Errorf("approval fields are valid only for live probe")
 	}
-	proposal, err := server.registry.GetProposal(ctx, input.ProposalID)
-	if err != nil {
+	updated, execution, err := RunProposalVerification(
+		ctx, server.registry, server.verifier, input.ProposalID, kind, authorization,
+	)
+	if err != nil && !errors.Is(err, errVerificationFailed) {
 		return ToolOutput{}, err
 	}
-	execution, err := server.verifier.Execute(ctx, kind, proposal, authorization)
-	if err != nil {
-		return ToolOutput{}, err
+	output := verificationOutput(kind, updated, execution.Evidence)
+	return output, err
+}
+
+func RunProposalVerification(
+	ctx context.Context,
+	registryService *registry.Service,
+	verifier VerificationExecutor,
+	proposalID string,
+	kind registry.CheckKind,
+	authorization *registry.LiveAuthorization,
+) (registry.Proposal, VerificationExecution, error) {
+	if registryService == nil || verifier == nil {
+		return registry.Proposal{}, VerificationExecution{}, errToolDependency
 	}
-	updated, err := server.registry.RecordCheck(ctx, proposal.ID, registry.CheckInput{
+	if !kind.Valid() {
+		return registry.Proposal{}, VerificationExecution{}, fmt.Errorf("unsupported verification kind %q", kind)
+	}
+	if kind == registry.CheckLiveProbe {
+		if authorization == nil || !authorization.Approved || authorization.ApprovalID == "" {
+			return registry.Proposal{}, VerificationExecution{}, fmt.Errorf("live probe requires explicit approval")
+		}
+	} else if authorization != nil {
+		return registry.Proposal{}, VerificationExecution{}, fmt.Errorf("authorization applies only to live probe")
+	}
+	proposal, err := registryService.GetProposal(ctx, proposalID)
+	if err != nil {
+		return registry.Proposal{}, VerificationExecution{}, err
+	}
+	execution, err := verifier.Execute(ctx, kind, proposal, authorization)
+	if err != nil {
+		return registry.Proposal{}, VerificationExecution{}, err
+	}
+	updated, err := registryService.RecordCheck(ctx, proposal.ID, registry.CheckInput{
 		Kind: kind, Passed: execution.Passed, Evidence: execution.Evidence,
 		Authorization: authorization,
 	})
 	if err != nil {
-		return ToolOutput{}, err
+		return registry.Proposal{}, VerificationExecution{}, err
 	}
-	output := verificationOutput(kind, updated, execution.Evidence)
 	if !execution.Passed {
-		return output, errVerificationFailed
+		return updated, execution, errVerificationFailed
 	}
-	return output, nil
+	return updated, execution, nil
 }
 
 func verificationOutput(
