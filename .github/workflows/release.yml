@@ -18,12 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Require owner-selected license
-        run: |
-          test -f LICENSE || {
-            echo 'LICENSE is an unresolved publication decision; release is blocked.' >&2
-            exit 1
-          }
+      - name: Require owner-selected publication identity
+        run: scripts/publication-gate.sh
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.5'

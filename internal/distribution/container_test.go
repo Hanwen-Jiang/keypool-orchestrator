@@ -577,7 +577,7 @@ func TestDistributionIncludesQuickstartDocumentationAndAutomation(t *testing.T) 
 		}
 	}
 	release := readFile(t, filepath.Join(root, ".github", "workflows", "release.yml"))
-	for _, token := range []string{"release-scan", "LICENSE", "workflow_dispatch"} {
+	for _, token := range []string{"release-scan", "publication-gate.sh", "workflow_dispatch"} {
 		if !strings.Contains(release, token) {
 			t.Errorf("release workflow omits %q", token)
 		}

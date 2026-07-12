@@ -9,9 +9,12 @@ Before the first public release, the owner must select:
 - supported-version and governance policy;
 - release signing and provenance mechanism.
 
-The repository intentionally has no license today. The release workflow fails
-closed when `LICENSE` is absent and only builds a candidate artifact; it does
-not publish a GitHub release automatically.
+The repository intentionally has no license today and still uses a placeholder
+Go module. `scripts/publication-gate.sh` makes the release workflow fail closed
+until `LICENSE` is non-empty and the module is exactly
+`github.com/<organization>/keypool-orchestrator` with an owner-selected
+organization. The workflow only builds a candidate artifact; it does not
+publish a GitHub release automatically.
 
 ## Candidate checklist
 
