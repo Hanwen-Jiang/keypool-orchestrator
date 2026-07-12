@@ -184,6 +184,53 @@ func TestSiteManifestOptionDiscoveryUsesClosedAuthenticatedAdapters(t *testing.T
 	}
 }
 
+func TestSiteManifestOAuthConsumptionUsesClosedNewAPIAdapter(t *testing.T) {
+	schema := compileSchema(t, "site-manifest")
+	base := readExample(t, "valid", "site-manifest").(map[string]any)
+	base["authMethods"] = []any{"github-oauth"}
+	base["panelFamily"] = "new-api"
+	endpoints := base["endpoints"].(map[string]any)
+	for name, endpoint := range map[string]any{
+		"oauthSignIn":   map[string]any{"method": "GET", "path": "/sign-in"},
+		"oauthState":    map[string]any{"method": "GET", "path": "/api/oauth/state?aff="},
+		"oauthCallback": map[string]any{"method": "GET", "path": "/api/oauth/github"},
+		"currentUser":   map[string]any{"method": "GET", "path": "/api/user/self"},
+		"listGroups":    map[string]any{"method": "GET", "path": "/api/user/self/groups"},
+		"listKeys":      map[string]any{"method": "GET", "path": "/api/token/?p=1&size=100"},
+		"createKey":     map[string]any{"method": "POST", "path": "/api/token/"},
+		"revealKey":     map[string]any{"method": "POST", "path": "/api/token/{id}/key"},
+	} {
+		endpoints[name] = endpoint
+	}
+	base["oauthConsumption"] = map[string]any{
+		"adapter": "new-api-github-v1", "clientId": "fixture-client-id",
+		"signInEndpoint": "oauthSignIn", "stateEndpoint": "oauthState",
+		"callbackEndpoint": "oauthCallback", "callbackPathPrefix": "/oauth/github",
+		"currentUserEndpoint": "currentUser", "groupsEndpoint": "listGroups",
+		"listKeysEndpoint": "listKeys", "createKeyEndpoint": "createKey",
+		"revealKeyEndpoint": "revealKey",
+	}
+	if err := schema.Validate(base); err != nil {
+		t.Fatalf("closed new-api OAuth consumption declaration rejected: %v", err)
+	}
+	base["oauthConsumption"].(map[string]any)["adapter"] = "manifest-selected-code"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("unknown OAuth consumption adapter accepted")
+	}
+	base["oauthConsumption"].(map[string]any)["adapter"] = "new-api-github-v1"
+	base["oauthConsumption"].(map[string]any)["authorizationEndpoint"] = "https://example.invalid/oauth"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("manifest-selected OAuth authorization endpoint accepted")
+	}
+	delete(base["oauthConsumption"].(map[string]any), "authorizationEndpoint")
+	for _, prefix := range []string{"/", "/oauth/github/", "/oauth//github"} {
+		base["oauthConsumption"].(map[string]any)["callbackPathPrefix"] = prefix
+		if err := schema.Validate(base); err == nil {
+			t.Fatalf("non-canonical OAuth callback prefix %q accepted", prefix)
+		}
+	}
+}
+
 func TestSinkConnectorManifestRequiresClosedDriver(t *testing.T) {
 	schema := compileSchema(t, "connector-manifest")
 	base := readExample(t, "valid", "connector-manifest").(map[string]any)

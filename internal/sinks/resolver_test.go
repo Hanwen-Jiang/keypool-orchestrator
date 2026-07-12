@@ -182,9 +182,17 @@ func TestProfileResolverKeepsAny2APIInstancesIsolated(t *testing.T) {
 			"selected": []any{"any2api-a", "any2api-b"},
 			"any2api-a": map[string]any{
 				"base_url": panelA.URL(), "admin_password_ref": "env://FIXTURE_ANY2API_A",
+				"delivery": map[string]any{
+					"provider": "kiro", "cardinality": "collection",
+					"name_template": "fixture-a-{site}-{group}", "activate": true,
+				},
 			},
 			"any2api-b": map[string]any{
 				"base_url": panelB.URL(), "admin_password_ref": "env://FIXTURE_ANY2API_B",
+				"delivery": map[string]any{
+					"provider": "chatgpt", "cardinality": "singleton",
+					"singleton_policy": "merge",
+				},
 			},
 		},
 	})

@@ -26,7 +26,7 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["base_url", "admin_password_ref"],
+    "required": ["base_url", "admin_password_ref", "delivery"],
     "properties": {
       "base_url": {
         "type": "string",
@@ -43,6 +43,90 @@
           "help": "Owner-managed Any2API admin-password secret reference.",
           "secret": true
         }
+      },
+      "delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider", "cardinality"],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": ["kiro", "grok", "cursor", "chatgpt", "blink"],
+            "x-keypool-ui": {
+              "label": "Any2API provider",
+              "help": "Provider contract used for this immutable delivery route."
+            }
+          },
+          "cardinality": {
+            "type": "string",
+            "enum": ["collection", "singleton"],
+            "x-keypool-ui": {
+              "label": "Any2API cardinality",
+              "help": "Choose the provider's verified collection or singleton contract."
+            }
+          },
+          "name_template": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "x-keypool-ui": {
+              "label": "Any2API item name",
+              "help": "Collection name template supporting {site}, {group}, and {credential}.",
+              "unsetAllowed": true
+            }
+          },
+          "activate": {
+            "type": "boolean",
+            "x-keypool-ui": {
+              "label": "Activate collection item",
+              "help": "Explicitly consent to the verified server activating the new collection item.",
+              "unsetAllowed": true
+            }
+          },
+          "singleton_policy": {
+            "type": "string",
+            "enum": ["merge", "replace"],
+            "x-keypool-ui": {
+              "label": "Singleton update policy",
+              "help": "Explicitly merge known fields or replace the complete singleton configuration.",
+              "unsetAllowed": true
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "cardinality": { "const": "collection" } },
+              "required": ["cardinality"]
+            },
+            "then": {
+              "required": ["name_template", "activate"],
+              "properties": {
+                "provider": { "enum": ["kiro", "grok"] },
+                "activate": { "const": true }
+              },
+              "not": { "required": ["singleton_policy"] }
+            }
+          },
+          {
+            "if": {
+              "properties": { "cardinality": { "const": "singleton" } },
+              "required": ["cardinality"]
+            },
+            "then": {
+              "required": ["singleton_policy"],
+              "properties": {
+                "provider": { "enum": ["cursor", "chatgpt", "blink"] }
+              },
+              "not": {
+                "anyOf": [
+                  { "required": ["name_template"] },
+                  { "required": ["activate"] }
+                ]
+              }
+            }
+          }
+        ]
       }
     }
   },

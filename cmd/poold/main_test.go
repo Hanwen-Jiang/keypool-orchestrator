@@ -393,7 +393,7 @@ func TestControllerPreflightPausesExactStaleSiteOptionBeforeWorkerMutation(t *te
 			now := time.Date(2026, 7, 12, 13, 0, 0, 0, time.UTC)
 			if _, err := databaseHandle.ExecContext(context.Background(), `
 				INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
-				VALUES ('fixture-site', '1.1.0', ?, ?, ?)`,
+				VALUES ('fixture-site', '1.2.0', ?, ?, ?)`,
 				string(manifestJSON), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
 			); err != nil {
 				t.Fatalf("install poold site preflight manifest: %v", err)

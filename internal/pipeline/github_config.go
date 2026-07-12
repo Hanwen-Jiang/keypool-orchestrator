@@ -57,6 +57,7 @@ type githubBrowserConfig struct {
 
 type githubOAuthConfig struct {
 	Mode              string
+	Live              githubProductionConfig
 	OAuthFixtureRef   string
 	SelectedGroupIDs  []string
 	KeySecretRefs     map[string]string
@@ -184,19 +185,34 @@ func decodeGitHubOAuthConfig(job jobs.Job) (githubOAuthConfig, error) {
 	if err != nil {
 		return githubOAuthConfig{}, invalidGitHubOAuthConfig()
 	}
-	var wire githubOAuthWire
-	if strictGitHubDecode(raw, &wire) != nil || !validGitHubOAuth(wire) {
+	mode, err := githubConfigMode(raw)
+	if err != nil {
 		return githubOAuthConfig{}, invalidGitHubOAuthConfig()
 	}
-	return githubOAuthConfig{
-		Mode:              githubModeFixture,
-		OAuthFixtureRef:   *wire.OAuthFixtureRef,
-		SelectedGroupIDs:  append([]string(nil), (*wire.SelectedGroupIDs)...),
-		KeySecretRefs:     cloneStringMap(*wire.KeySecretRefs),
-		ConnectorVersions: cloneStringMap(*wire.ConnectorVersions),
-		SinkID:            *wire.SinkID,
-		SinkMapping:       *wire.SinkMapping,
-	}, nil
+	switch mode {
+	case githubModeFixture:
+		var wire githubOAuthWire
+		if strictGitHubDecode(raw, &wire) != nil || !validGitHubOAuth(wire) {
+			return githubOAuthConfig{}, invalidGitHubOAuthConfig()
+		}
+		return githubOAuthConfig{
+			Mode:              githubModeFixture,
+			OAuthFixtureRef:   *wire.OAuthFixtureRef,
+			SelectedGroupIDs:  append([]string(nil), (*wire.SelectedGroupIDs)...),
+			KeySecretRefs:     cloneStringMap(*wire.KeySecretRefs),
+			ConnectorVersions: cloneStringMap(*wire.ConnectorVersions),
+			SinkID:            *wire.SinkID,
+			SinkMapping:       *wire.SinkMapping,
+		}, nil
+	case githubModeLive:
+		production, err := decodeGitHubProductionConfig(job)
+		if err != nil {
+			return githubOAuthConfig{}, invalidGitHubOAuthConfig()
+		}
+		return githubOAuthConfig{Mode: githubModeLive, Live: production}, nil
+	default:
+		return githubOAuthConfig{}, invalidGitHubOAuthConfig()
+	}
 }
 
 func rawGitHubSessionConfig(job jobs.Job) (json.RawMessage, error) {

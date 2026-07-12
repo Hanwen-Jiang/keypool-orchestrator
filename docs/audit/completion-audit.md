@@ -65,7 +65,7 @@ remain in `docs/progress.md`.
   paths are proven with loopback services; wrong-site, old-mail, reused-ID,
   concurrent-claim, timeout/cancellation, process-failure, and non-fallback
   behavior are covered without external mutation.
-- The default process and all container paths remain fixture-only. Compose and
+- The default process and all container paths start fixture-only. Compose and
   both separate worker wrappers map only exact
   `KEYPOOL_ENABLE_LIVE_WORKERS=1`; live-test authorization remains independent.
 - Live GitHub production now composes a closed challenge broker with
@@ -86,10 +86,16 @@ remain in `docs/progress.md`.
   Cursor/ChatGPT/Blink singletons, deterministic reconciliation, explicit
   activation or merge/replace semantics, request-scoped authentication, one
   401 re-login, strict bounded responses, and independent multi-instance
-  profiles. Windsurf remains unadvertised because the pinned upstream contract
-  has no route.
-- `site.oauth.consume` remains fixture-only. Docker build/up smoke is also still
-  an external gate on this host.
+  profiles with a required closed `delivery` choice. Windsurf remains
+  unadvertised because the pinned upstream contract has no route.
+- `site.oauth.consume` now has an independent live path. Go validates the
+  installed `new-api-github-v1` declaration, leases the already-active session
+  from the same immutable profile revision, renews exact proxy affinity,
+  validates lifecycle updates, normalizes one credential per selected group,
+  and atomically queues every selected sink route. Node owns only the
+  attempt-local cookie context and OAuth/key HTTP sequence; it validates all
+  groups before mutation and reconciles deterministic key names. Docker
+  build/up smoke remains an external gate on this host.
 
 ## Execution Order
 

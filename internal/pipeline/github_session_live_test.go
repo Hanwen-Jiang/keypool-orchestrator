@@ -984,6 +984,13 @@ func (fixture *githubLivePipelineFixture) seedLiveSession(t *testing.T, state st
 	if err := os.WriteFile(artifactPath, emptyLiveStorageState(), 0o600); err != nil {
 		t.Fatalf("write session seed artifact: %v", err)
 	}
+	data := map[string]any{
+		"identityRef": "identity-live", "storageStateArtifactRef": artifactRef,
+	}
+	browser, _ := fixture.profileConfig["githubSession"].(map[string]any)["browser"].(map[string]any)
+	if affinity, _ := browser["proxyResourceId"].(string); affinity != "" {
+		data["proxyAffinityRef"] = affinity
+	}
 	if _, err := resources.NewStore(fixture.database, resources.StoreOptions{}).Apply(
 		context.Background(), resources.ApplyInput{
 			JobID: job.ID, AttemptID: attempt.ID, ProfileRevisionID: fixture.job.ProfileRevisionID,
@@ -992,9 +999,7 @@ func (fixture *githubLivePipelineFixture) seedLiveSession(t *testing.T, state st
 				ResourceType: "github-session",
 				ResourceID:   liveGitHubSessionID(fixture.job.ProfileRevisionID, "identity-live"),
 				Action:       "create", State: state,
-				Data: map[string]any{
-					"identityRef": "identity-live", "storageStateArtifactRef": artifactRef,
-				},
+				Data: data,
 			}},
 		},
 	); err != nil {
@@ -1440,6 +1445,8 @@ func runLiveWorkerScript(codec *workers.Codec, handler liveWorkerHandler) error 
 			Name: "github.session.verify", Version: "v1", Modes: []string{"live"},
 		}, {
 			Name: "github.session.refresh", Version: "v1", Modes: []string{"live"},
+		}, {
+			Name: "site.oauth.consume", Version: "v1", Modes: []string{"live"},
 		}},
 		TaskSchemas: map[string]contracts.TaskSchema{
 			"github.session.produce": {
@@ -1453,6 +1460,10 @@ func runLiveWorkerScript(codec *workers.Codec, handler liveWorkerHandler) error 
 			"github.session.refresh": {
 				Request: "https://schemas.keypool-orchestrator.invalid/tasks/github-live-refresh-request.json",
 				Result:  "https://schemas.keypool-orchestrator.invalid/tasks/github-live-refresh-result.json",
+			},
+			"site.oauth.consume": {
+				Request: "https://schemas.keypool-orchestrator.invalid/tasks/site-oauth-live-request.json",
+				Result:  "https://schemas.keypool-orchestrator.invalid/tasks/site-oauth-live-result.json",
 			},
 		},
 	}

@@ -107,6 +107,43 @@
         "models": { "$ref": "#/$defs/modelOptionDiscovery" }
       }
     },
+    "oauthConsumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "clientId",
+        "signInEndpoint",
+        "stateEndpoint",
+        "callbackEndpoint",
+        "callbackPathPrefix",
+        "currentUserEndpoint",
+        "groupsEndpoint",
+        "listKeysEndpoint",
+        "createKeyEndpoint",
+        "revealKeyEndpoint"
+      ],
+      "properties": {
+        "adapter": { "const": "new-api-github-v1" },
+        "clientId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$"
+        },
+        "signInEndpoint": { "$ref": "#/$defs/manifestField" },
+        "stateEndpoint": { "$ref": "#/$defs/manifestField" },
+        "callbackEndpoint": { "$ref": "#/$defs/manifestField" },
+        "callbackPathPrefix": {
+          "type": "string",
+          "pattern": "^/[A-Za-z0-9._~!$&'()*+,;=:@%-]+(?:/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)*$",
+          "maxLength": 256
+        },
+        "currentUserEndpoint": { "$ref": "#/$defs/manifestField" },
+        "groupsEndpoint": { "$ref": "#/$defs/manifestField" },
+        "listKeysEndpoint": { "$ref": "#/$defs/manifestField" },
+        "createKeyEndpoint": { "$ref": "#/$defs/manifestField" },
+        "revealKeyEndpoint": { "$ref": "#/$defs/manifestField" }
+      }
+    },
     "keyOptions": {
       "type": "object",
       "required": ["type", "properties"],

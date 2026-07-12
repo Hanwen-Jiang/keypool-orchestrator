@@ -162,6 +162,80 @@ func TestTransientSinkFailureDoesNotBlockIndependentDelivery(t *testing.T) {
 	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateSucceeded)
 }
 
+func TestPrepareAcquisitionBatchSupportsMultipleCredentialsWithoutLegacyMixing(t *testing.T) {
+	job := jobs.Job{ID: "job-batch", ProfileRevisionID: "profile-batch"}
+	attempt := jobs.Attempt{ID: "attempt-batch", JobID: job.ID}
+	result := AcquisitionResult{Acquisitions: []sinks.EnqueueBatchInput{
+		{
+			Credential: sinks.CredentialRecord{ID: "credential-a"},
+			Deliveries: []sinks.DeliveryInput{{ID: "delivery-a"}},
+		},
+		{
+			Credential: sinks.CredentialRecord{ID: "credential-b"},
+			Deliveries: []sinks.DeliveryInput{{ID: "delivery-b"}},
+		},
+	}}
+
+	batch, err := prepareAcquisitionBatch(result, job, attempt)
+	if err != nil || len(batch) != 2 {
+		t.Fatalf("prepare batch=%#v error=%v", batch, err)
+	}
+	for _, item := range batch {
+		if item.Credential.SourceJobID != job.ID ||
+			item.Credential.SourceAttemptID != attempt.ID ||
+			item.Credential.ProfileRevisionID != job.ProfileRevisionID {
+			t.Fatalf("batch credential provenance=%#v", item.Credential)
+		}
+	}
+
+	mixed := result
+	mixed.Credential = sinks.CredentialRecord{ID: "legacy"}
+	mixed.Deliveries = []sinks.DeliveryInput{{ID: "legacy-delivery"}}
+	if _, err := prepareAcquisitionBatch(mixed, job, attempt); err == nil {
+		t.Fatal("mixed legacy and batch acquisition result was accepted")
+	}
+	if _, err := prepareAcquisitionBatch(AcquisitionResult{}, job, attempt); err == nil {
+		t.Fatal("empty acquisition result was accepted")
+	}
+}
+
+func TestDaemonCommitsAndDeliversAtomicMultiCredentialAcquisition(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("c", 64))
+	makeAcquisition := func(suffix, keyCharacter string) sinks.EnqueueBatchInput {
+		return sinks.EnqueueBatchInput{
+			Credential: sinks.CredentialRecord{
+				ID: "credential-batch-" + suffix, DedupeKey: strings.Repeat(keyCharacter, 64),
+				SiteID: "site-fixture", Protocol: "gh-session", Platform: "openai",
+				APIBaseURL: "https://api.site.invalid", SecretRef: "env://EXAMPLE_UPSTREAM_" + strings.ToUpper(suffix),
+				Payload: map[string]any{}, SourceIdentityRef: "identity-batch",
+			},
+			Deliveries: []sinks.DeliveryInput{{
+				ID: "delivery-batch-" + suffix, SinkID: "sink-fixture",
+				Mapping: map[string]any{}, IdempotencyKey: strings.Repeat(string(keyCharacter[0]+1), 64),
+			}},
+		}
+	}
+	runner := &fakeRunner{result: &AcquisitionResult{Acquisitions: []sinks.EnqueueBatchInput{
+		makeAcquisition("a", "1"), makeAcquisition("b", "3"),
+	}}}
+	sink := &daemonBatchSink{delivered: make(map[string]bool)}
+	controller := New(databaseHandle, Options{
+		Runner: runner, SinkResolver: staticSinkResolver{"sink-fixture": sink}, Now: clock.Now,
+	})
+
+	if err := controller.RunJob(context.Background(), job.ID); err != nil {
+		t.Fatalf("run multi-credential daemon acquisition: %v", err)
+	}
+	if runner.Calls() != 1 || sink.UpsertCalls() != 2 {
+		t.Fatalf("multi-credential calls runner=%d sink=%d", runner.Calls(), sink.UpsertCalls())
+	}
+	assertDaemonTableCount(t, databaseHandle, "credentials", 2)
+	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 2)
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateSucceeded)
+}
+
 func TestDeliveryRejectsCredentialProfileRevisionMismatchBeforeSinkResolution(t *testing.T) {
 	databaseHandle, clock := openDaemonTestDatabase(t)
 	ctx := context.Background()
@@ -617,6 +691,12 @@ type daemonSink struct {
 	upsertCalls       int
 }
 
+type daemonBatchSink struct {
+	mutex     sync.Mutex
+	delivered map[string]bool
+	upserts   int
+}
+
 type daemonSchedulerLoop struct {
 	started chan struct{}
 }
@@ -649,4 +729,24 @@ func (sink *daemonSink) UpsertCalls() int {
 	sink.mutex.Lock()
 	defer sink.mutex.Unlock()
 	return sink.upsertCalls
+}
+
+func (sink *daemonBatchSink) LookupDelivery(_ context.Context, delivery sinks.Delivery) (bool, error) {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	return sink.delivered[delivery.IdempotencyKey], nil
+}
+
+func (sink *daemonBatchSink) UpsertCredential(_ context.Context, delivery sinks.Delivery) error {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	sink.upserts++
+	sink.delivered[delivery.IdempotencyKey] = true
+	return nil
+}
+
+func (sink *daemonBatchSink) UpsertCalls() int {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	return sink.upserts
 }

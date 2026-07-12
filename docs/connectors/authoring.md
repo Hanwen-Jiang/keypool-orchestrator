@@ -72,6 +72,30 @@ HTTP fixtures and a new closed adapter value. Do not use arbitrary
 manifest-selected headers, JSON paths, or code hooks to bypass that review
 boundary.
 
+## Live GitHub OAuth site contract
+
+A site can opt into the reviewed live consumption path only with
+`panelFamily: new-api`, `authMethods` containing `github-oauth`, and
+`oauthConsumption.adapter: new-api-github-v1`. The declaration contains a
+public GitHub client ID, one callback path prefix, and unique references to
+existing sign-in, state, callback, current-user, group-list, key-list,
+key-create, and key-reveal endpoints. Methods are fixed by role, and the reveal
+path contains exactly one `{id}` placeholder.
+
+The controller validates the currently installed manifest/version and projects
+only those fields to Node. It does not project discovery secret references,
+evidence, arbitrary headers, or the SiteManifest key-option schema. Node uses
+one attempt-local Playwright context for the fixed GitHub authorize origin and
+the declared site origin. Callback paths must match the declared path boundary,
+with exactly one `code` and one matching `state`; automatic redirects remain
+disabled.
+
+Every configured group must be observed before any key create. Deterministic
+names are looked up before create and reconciled by a second lookup after an
+ambiguous response. New panel families, OAuth providers, authorize origins,
+callback envelopes, or key APIs require a new reviewed adapter and sanitized
+fixtures; they are not free-form manifest extensions.
+
 ## Worker-backed implementation
 
 Workers use newline-delimited JSON-RPC 2.0 over stdio. They must implement
@@ -104,16 +128,18 @@ delivery row supplies the per-delivery mapping and idempotency key.
 ## Any2API sink family
 
 `implementation.driver: any2api` selects controller-owned code, not a
-manifest-provided path or JSON mapping language. Its profile subtree contains
-only `base_url` and `admin_password_ref`. The immutable delivery mapping selects
-one of Kiro/Grok collection or Cursor/ChatGPT/Blink singleton behavior.
+manifest-provided path or JSON mapping language. Its profile subtree requires
+`base_url`, `admin_password_ref`, and one closed `delivery` object. That object
+selects one of Kiro/Grok collection or Cursor/ChatGPT/Blink singleton behavior;
+the controller compiles it into the immutable per-credential outbox mapping.
 
 Collection IDs are derived from the delivery idempotency key and reconciled by
 detail lookup before create. Because the verified server always activates a new
-collection item, the mapping must explicitly consent with `activate: true`.
-Singleton mappings must choose `merge` or `replace`; adding another singleton
-provider requires separately pinned endpoint, request, response, and
-replacement-semantics fixtures.
+collection item, profile `delivery` must include `name_template` and explicitly
+consent with `activate: true`. Singleton delivery must choose
+`singleton_policy: merge|replace` and cannot include collection fields; adding
+another singleton provider requires separately pinned endpoint, request,
+response, and replacement-semantics fixtures.
 
 Do not add provider names, endpoints, field pointers, authentication schemes,
 or response envelopes as free-form manifest options. Extend the closed driver

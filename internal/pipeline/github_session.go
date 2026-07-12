@@ -120,6 +120,9 @@ func (runner *Runner) runGitHubOAuthConsumption(
 	if err != nil {
 		return daemon.AcquisitionResult{}, err
 	}
+	if config.Mode == githubModeLive {
+		return runner.runGitHubOAuthConsumptionLive(ctx, job, attempt, config)
+	}
 	fixture, err := runner.loadFixture(config.OAuthFixtureRef)
 	if err != nil {
 		return daemon.AcquisitionResult{}, err

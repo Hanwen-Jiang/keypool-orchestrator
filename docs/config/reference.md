@@ -272,7 +272,19 @@ delivery without rerunning acquisition.
 ### Any2API delivery mapping
 
 The `sink-any2api` manifest advertises only the pinned, fixture-verified
-provider contracts:
+provider contracts. Its immutable profile subtree requires all three top-level
+fields: `base_url`, `admin_password_ref`, and a closed `delivery` object. The
+guided profile compiler turns `delivery` into the immutable mapping committed
+with each outbox row; the sink resolver consumes only the two connection fields.
+
+`delivery` requires `provider` and `cardinality`. A collection additionally
+requires `name_template` plus explicit `activate: true`; the template supports
+`{site}`, `{group}`, and `{credential}`. A singleton instead requires
+`singleton_policy: merge|replace` and rejects collection fields. These choices
+belong to the immutable profile rather than being invented by the acquisition
+runner.
+
+The verified provider contracts are:
 
 | Provider | Cardinality | Mapping and remote behavior |
 | --- | --- | --- |
@@ -489,7 +501,8 @@ closed resource update before typed terminal policy. A manual challenge is
 persisted as `worker.manual-required`; it is not a stale-option wizard repair.
 Fixture and live fields remain disjoint, and there is no live-to-fixture fallback.
 
-OAuth consumption remains fixture-only and uses this separate closed shape:
+OAuth consumption is independently triggerable and keeps fixture and live
+configuration disjoint. Fixture mode uses this closed shape:
 
 | Field | Meaning |
 | --- | --- |
@@ -500,6 +513,38 @@ OAuth consumption remains fixture-only and uses this separate closed shape:
 | `connectorVersions` | Connector ID to immutable version map |
 | `sinkId` | Delivery sink ID |
 | `sinkMapping` | Sink-specific delivery mapping |
+
+Live `site.oauth.consume` reuses the exact `mode: live` production shape above;
+it does not accept `oauthFixtureRef`, `keySecretRefs`, a persisted endpoint, or
+a client-ID override. The job target comes from `run.targetId`, and the same
+immutable revision supplies:
+
+- `sites.selected` plus `sites.<instance>.selected_groups` and every declared
+  key option;
+- `naming.key_template`, rendered from immutable profile/site/group values;
+- every entry in `sinks.selected` and its schema-valid instance configuration.
+
+The session identity is derived from that revision and
+`sourceIdentityRef`, so consumption leases only the already-active session
+produced for the same immutable revision. It never starts production implicitly.
+If the session has `proxyAffinityRef`, the controller must renew that exact
+logical resource; it does not select another proxy or fall back to direct.
+
+The installed SiteManifest must expose `panelFamily: new-api`, include
+`github-oauth`, and carry the sole v1 `oauthConsumption.adapter` value
+`new-api-github-v1`. Go cross-validates the installed version, public client ID,
+callback prefix, unique endpoint references/methods, and the single `{id}`
+reveal template, then sends Node only that closed projection and the selected
+groups. Site key-option schemas, option-discovery credentials, and evidence are
+not worker inputs. Node retains the attempt-local cookie jar, while Go owns the
+callback declaration and lifecycle/result validation.
+
+All selected remote groups are validated before the first key mutation. The
+worker performs deterministic lookup-before-create and re-lists after an
+ambiguous create response. It writes one bounded stable artifact ID per group;
+the controller normalizes one credential per group and atomically commits the
+complete credential/delivery batch for all selected sinks. A route or batch
+validation failure leaves no partial outbox batch.
 
 The explicit `GitHubSessionModeMigration` may upgrade a legacy schema only when
 the old production-fixture or OAuth-fixture shape is complete and unambiguous.
@@ -528,8 +573,9 @@ secret, and live-option constraints.
 
 The SiteManifest schema requires origins, panel family, registration state,
 auth methods, OTP stage and sources, challenges, endpoints, key options,
-optional probes, and evidence. `catalog/sites/fixture-site.json` is the complete
-offline example.
+optional probes, and evidence. It may additionally declare the closed
+`oauthConsumption` block described above. `catalog/sites/fixture-site.json` is
+the complete offline example, including a `new-api-github-v1` declaration.
 
 `optionDiscovery` is optional and closed. The currently supported declarations
 are:

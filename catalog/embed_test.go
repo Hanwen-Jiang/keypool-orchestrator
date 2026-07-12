@@ -126,6 +126,10 @@ func TestAny2APIConnectorManifestDeclaresOnlyVerifiedHTTPCapabilities(t *testing
 	}
 	values := map[string]any{"sinks": map[string]any{"any2api": map[string]any{
 		"base_url": "https://any2api.invalid", "admin_password_ref": "env://ANY2API_ADMIN_PASSWORD",
+		"delivery": map[string]any{
+			"provider": "kiro", "cardinality": "collection",
+			"name_template": "keypool-{site}-{group}", "activate": true,
+		},
 	}}}
 	if err := keyconfig.ValidateContributionValues([]keyconfig.Contribution{contribution}, values); err != nil {
 		t.Fatalf("valid Any2API config rejected: %v", err)

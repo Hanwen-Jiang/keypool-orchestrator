@@ -161,7 +161,7 @@ func TestDatabaseOptionDiscovererReturnsSelectedAuthenticatedSiteOptions(t *test
 	installedAt := "2026-07-12T05:00:00Z"
 	if _, err := databaseHandle.ExecContext(context.Background(), `
 		INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
-		VALUES ('fixture-site', '1.1.0', ?, ?, ?)`,
+		VALUES ('fixture-site', '1.2.0', ?, ?, ?)`,
 		string(manifestJSON), installedAt, installedAt,
 	); err != nil {
 		t.Fatalf("install site option manifest: %v", err)

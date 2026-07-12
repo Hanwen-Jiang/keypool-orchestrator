@@ -1,7 +1,7 @@
 {
   "schemaVersion": "v1",
   "siteId": "fixture-site",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "origins": {
     "site": "https://fixture-site.invalid",
     "api": "https://api.fixture-site.invalid"
@@ -24,10 +24,29 @@
     { "type": "turnstile", "stages": ["send-code"], "required": true, "siteKeySource": "public-settings" }
   ],
   "endpoints": {
+    "oauthSignIn": { "method": "GET", "path": "/sign-in" },
+    "oauthState": { "method": "GET", "path": "/api/oauth/state?aff=" },
+    "oauthCallback": { "method": "GET", "path": "/api/oauth/github" },
+    "currentUser": { "method": "GET", "path": "/api/user/self" },
     "sendCode": { "method": "POST", "path": "/api/verification" },
     "createKey": { "method": "POST", "path": "/api/token" },
+    "listKeys": { "method": "GET", "path": "/api/token/?p=1&size=100" },
+    "revealKey": { "method": "POST", "path": "/api/token/{id}/key" },
     "listGroups": { "method": "GET", "path": "/api/user/self/groups" },
     "listModels": { "method": "GET", "path": "/v1/models" }
+  },
+  "oauthConsumption": {
+    "adapter": "new-api-github-v1",
+    "clientId": "fixture-client-id",
+    "signInEndpoint": "oauthSignIn",
+    "stateEndpoint": "oauthState",
+    "callbackEndpoint": "oauthCallback",
+    "callbackPathPrefix": "/oauth/github",
+    "currentUserEndpoint": "currentUser",
+    "groupsEndpoint": "listGroups",
+    "listKeysEndpoint": "listKeys",
+    "createKeyEndpoint": "createKey",
+    "revealKeyEndpoint": "revealKey"
   },
   "optionDiscovery": {
     "groups": {

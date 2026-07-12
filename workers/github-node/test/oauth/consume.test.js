@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { consumeOAuthSession } = require('../../src/oauth/consume');
+const { consumeOAuthSession, deriveCandidateID } = require('../../src/oauth/consume');
+const { AdapterError } = require('../../src/github/errors');
 const {
   extractCallbackURL,
   sanitizeURLForTrace,
@@ -82,6 +83,46 @@ test('site.oauth.consume does not persist partial key artifacts when one group i
   assert.equal(fs.existsSync(artifactDirectory), false);
 });
 
+test('site.oauth.consume derives bounded stable candidate IDs from maximum-length site and group IDs', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-oauth-bounded-id-'));
+  const request = consumeRequest(runDirectory, [sessionLease('github-session-fixture')]);
+  const siteID = 's'.repeat(128);
+  const groupID = `g:${'x'.repeat(126)}`;
+  request.config.site = { ...request.config.site, siteId: siteID };
+  request.config.selectedGroups = [{ id: groupID, name: 'Long group' }];
+  request.config.fixture = {
+    outcome: 'succeeded',
+    keys: [{ groupId: groupID, groupName: 'Long group', inputName: 'fixture.key.long' }],
+  };
+  request.transientSecrets['fixture.key.long'] = 'EXAMPLE_LONG_GROUP_KEY';
+
+  const first = deriveCandidateID(siteID, groupID);
+  const second = deriveCandidateID(siteID, groupID);
+  const result = await consumeOAuthSession(request, { now: fixedNow });
+
+  assert.match(first, /^oauth-[a-f0-9]{64}$/);
+  assert.equal(first, second);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.outputs[0].candidates[0].candidateId, first);
+  assert.equal(result.outputs[0].candidates[0].groupId, groupID);
+});
+
+test('site.oauth.consume removes earlier key artifacts when a later artifact write fails', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-oauth-write-failure-'));
+  const request = consumeRequest(runDirectory, [sessionLease('github-session-fixture')]);
+  const firstID = deriveCandidateID(fixture.site.siteId, fixture.selectedGroups[0].id);
+  const secondID = deriveCandidateID(fixture.site.siteId, fixture.selectedGroups[1].id);
+  const artifactDirectory = path.join(runDirectory, 'artifacts');
+  fs.mkdirSync(path.join(artifactDirectory, `${secondID}.key-ref`), { recursive: true });
+
+  const result = await consumeOAuthSession(request, { now: fixedNow });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.category, 'fatal');
+  assert.equal(fs.existsSync(path.join(artifactDirectory, `${firstID}.key-ref`)), false);
+  assert.deepEqual(fs.readdirSync(artifactDirectory), [`${secondID}.key-ref`]);
+});
+
 test('site.oauth.consume preserves login-required and suspended session outcomes', async () => {
   for (const [name, expected] of Object.entries({
     loginRequired: { state: 'login_required', action: 'update', category: 'manual_required' },
@@ -104,8 +145,73 @@ test('site.oauth.consume preserves login-required and suspended session outcomes
   }
 });
 
+test('live site.oauth.consume accepts adapter key material only through owner-only artifacts', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-oauth-live-'));
+  const request = consumeRequest(runDirectory, [sessionLease('github-session-fixture')]);
+  request.config.mode = 'live';
+  delete request.config.fixture;
+  delete request.transientSecrets['fixture.key.group-default'];
+  delete request.transientSecrets['fixture.key.group-team'];
+  const result = await consumeOAuthSession(request, {
+    now: fixedNow,
+    consumeOAuth: async () => ({ keys: [
+      { groupId: 'group-default', groupName: 'Default', secretValue: 'EXAMPLE_LIVE_DEFAULT_KEY' },
+      { groupId: 'group-team', groupName: 'Team', secretValue: 'EXAMPLE_LIVE_TEAM_KEY' },
+    ] }),
+  });
+
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(
+    result.outputs[0].candidates.map(({ groupId, groupName }) => ({ groupId, groupName })),
+    [
+      { groupId: 'group-default', groupName: 'Default' },
+      { groupId: 'group-team', groupName: 'Team' },
+    ],
+  );
+  assert.equal(JSON.stringify(result).includes('EXAMPLE_LIVE_'), false);
+  for (const candidate of result.outputs[0].candidates) {
+    assert.equal(fs.statSync(candidate.secretRef.slice('file://'.length)).mode & 0o777, 0o600);
+  }
+});
+
+test('live site.oauth.consume preserves typed adapter failures without session damage', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-oauth-live-stale-'));
+  const request = consumeRequest(runDirectory, [sessionLease('github-session-fixture')]);
+  request.config.mode = 'live';
+  delete request.config.fixture;
+  const result = await consumeOAuthSession(request, {
+    now: fixedNow,
+    consumeOAuth: async () => {
+      throw new AdapterError({
+        code: 'site_group_stale',
+        category: 'stale_remote_config',
+        message: 'selected site groups are stale',
+        resumeCheckpoint: 'sites.fixture-site.selected_groups',
+      });
+    },
+  });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.category, 'stale_remote_config');
+  assert.equal(result.retry.resumeCheckpoint, 'sites.fixture-site.selected_groups');
+  assert.deepEqual(result.resourceUpdates, []);
+});
+
+test('live site.oauth.consume never falls back to fixture behavior without a live adapter', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-oauth-live-no-adapter-'));
+  const request = consumeRequest(runDirectory, [sessionLease('github-session-fixture')]);
+  request.config.mode = 'live';
+
+  const result = await consumeOAuthSession(request, { now: fixedNow });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error.category, 'unsupported_capability');
+  assert.equal(fs.existsSync(path.join(runDirectory, 'artifacts')), false);
+});
+
 function consumeRequest(runDirectory, leases, oauthFixture = fixture.oauth) {
   return jobRequest('site.oauth.consume', runDirectory, {
+    mode: 'fixture',
     sessionResourceId: 'github-session-fixture',
     sessionMaterialSecret: 'fixture.github.material',
     site: fixture.site,

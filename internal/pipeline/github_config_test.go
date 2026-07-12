@@ -167,7 +167,7 @@ func TestGitHubLiveProductionFailsClosedUntilResourceCompositionIsAvailable(t *t
 	}
 }
 
-func TestGitHubOAuthConfigRemainsFixtureOnlyAndIndependent(t *testing.T) {
+func TestGitHubOAuthConfigSupportsDisjointFixtureAndLiveModes(t *testing.T) {
 	valid := map[string]any{
 		"mode":              "fixture",
 		"oauthFixtureRef":   "github-node/oauth-consume.json",
@@ -180,6 +180,14 @@ func TestGitHubOAuthConfigRemainsFixtureOnlyAndIndependent(t *testing.T) {
 	decoded, err := decodeGitHubOAuthConfig(githubConfigJob(t, valid))
 	if err != nil || decoded.Mode != "fixture" || len(decoded.SelectedGroupIDs) != 1 {
 		t.Fatalf("fixture OAuth config=%#v error=%v", decoded, err)
+	}
+	live := liveGitHubProductionConfig("direct")
+	liveDecoded, err := decodeGitHubOAuthConfig(githubConfigJob(t, live))
+	if err != nil {
+		t.Fatalf("live OAuth config rejected: %v", err)
+	}
+	if liveDecoded.Mode != githubModeLive {
+		t.Fatalf("live OAuth mode=%q", liveDecoded.Mode)
 	}
 	for _, invalid := range []map[string]any{
 		withGitHubField(valid, "mode", "live"),

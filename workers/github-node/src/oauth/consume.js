@@ -1,8 +1,17 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 const { matchingSessionLease } = require('../github/leases');
+const {
+  adapterFailure,
+  isAdapterError,
+  isCancellationError,
+} = require('../github/errors');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
-const { writeKeyCandidate } = require('./keys');
+const { removeKeyCandidateArtifacts, writeKeyCandidate } = require('./keys');
+
+const CANDIDATE_ID_DOMAIN = 'keypool-site-oauth-candidate-v1';
 
 async function consumeOAuthSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -30,7 +39,16 @@ async function consumeOAuthSession(request, dependencies = {}) {
       field: 'selectedGroups',
     });
   }
-  const oauth = dependencies.consumeOAuth || fixtureOAuth;
+  let oauth;
+  if (config.mode === 'fixture') {
+    oauth = fixtureOAuth;
+  } else if (config.mode === 'live' && typeof dependencies.consumeOAuth === 'function') {
+    oauth = dependencies.consumeOAuth;
+  } else {
+    return failed(request, 'unsupported_capability', 'OAuth task mode is unavailable', {
+      field: 'mode',
+    });
+  }
   let consumed;
   try {
     consumed = await oauth({
@@ -65,6 +83,10 @@ async function consumeOAuthSession(request, dependencies = {}) {
         'GitHub account is suspended',
       );
     }
+    if (isCancellationError(error) || (dependencies.signal && dependencies.signal.aborted)) {
+      return cancelled(request);
+    }
+    if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'transient_network', 'OAuth site consumption failed', {}, {
       recommended: true,
       category: 'transient_network',
@@ -82,29 +104,40 @@ async function consumeOAuthSession(request, dependencies = {}) {
         field: 'selectedGroups',
       });
     }
-    const secretValue = request.transientSecrets[String(key.inputName || '')];
+    const secretValue = config.mode === 'live'
+      ? key.secretValue
+      : request.transientSecrets[String(key.inputName || '')];
     if (typeof secretValue !== 'string' || !secretValue) {
-      return failed(request, 'invalid_config', 'fixture key input is missing', {
+      return failed(request, 'invalid_config', 'OAuth key material is missing', {
         field: 'transientSecrets',
       });
     }
     candidateInputs.push({
-      candidateId: `${site.siteId}-${groupID}`,
+      candidateId: deriveCandidateID(site.siteId, groupID),
       siteId: site.siteId,
       groupId: groupID,
-      groupName: String(group.name || groupID),
+      groupName: String(key.groupName || group.name || groupID),
       platform: String(site.platform || 'openai'),
       apiBaseURL: site.origins.api,
       secretValue,
     });
+    if (config.mode === 'live') key.secretValue = '';
   }
 
   const candidates = [];
   const artifactRefs = [];
-  for (const input of candidateInputs) {
-    const candidate = writeKeyCandidate(request.runDirectory, input);
-    candidates.push(candidate);
-    artifactRefs.push(candidate.secretArtifactRef);
+  try {
+    for (const input of candidateInputs) {
+      const candidate = writeKeyCandidate(request.runDirectory, input);
+      input.secretValue = '';
+      candidates.push(candidate);
+      artifactRefs.push(candidate.secretArtifactRef);
+    }
+  } catch (_) {
+    removeKeyCandidateArtifacts(request.runDirectory, artifactRefs);
+    return failed(request, 'fatal', 'OAuth key artifacts could not be persisted');
+  } finally {
+    for (const input of candidateInputs) input.secretValue = '';
   }
   return succeeded(request, {
     outputs: [{ kind: 'upstream-key-candidates', candidates }],
@@ -123,6 +156,17 @@ async function consumeOAuthSession(request, dependencies = {}) {
     artifactRefs,
     fields: { candidateCount: candidates.length },
   });
+}
+
+function deriveCandidateID(siteID, groupID) {
+  const digest = crypto.createHash('sha256')
+    .update(CANDIDATE_ID_DOMAIN)
+    .update('\0')
+    .update(String(siteID))
+    .update('\0')
+    .update(String(groupID))
+    .digest('hex');
+  return `oauth-${digest}`;
 }
 
 function fixtureOAuth({ fixture }) {
@@ -175,4 +219,9 @@ function lifecycleFailure(
   };
 }
 
-module.exports = { consumeOAuthSession, fixtureOAuth, lifecycleFailure };
+module.exports = {
+  consumeOAuthSession,
+  deriveCandidateID,
+  fixtureOAuth,
+  lifecycleFailure,
+};

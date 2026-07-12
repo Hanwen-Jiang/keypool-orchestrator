@@ -106,15 +106,24 @@ This process gate is separate from test authorization.
 test setting enables production workers, and `--enable-live-workers` cannot
 authorize live tests.
 
-The live Node worker currently implements `github.session.produce`,
-`github.session.verify`, and `github.session.refresh`. It does not make
-`site.oauth.consume` live; that task remains fixture-only. Production `poold`
-composes delayed GitHub OTP through the selected immutable
+The live Node worker implements `github.session.produce`,
+`github.session.verify`, `github.session.refresh`, and the independent
+`site.oauth.consume` task. Production `poold` composes delayed GitHub OTP
+through the selected immutable
 `mail-message-api`, `mail-message-imap`, or `mail-message-pop3` connector. It
 captures and commits a mailbox snapshot before browser dispatch, then polls and
 atomically claims one new message only after the browser calls the attempt
 broker. Live profiles never fall back to fixture fields, another transport, or
 direct mail access from the browser worker.
+
+Live OAuth consumption never creates a GitHub session. It leases the exact
+active session produced for the immutable profile, renews that session's exact
+proxy affinity, and accepts only an installed `new-api-github-v1`
+`oauthConsumption` declaration. Node reuses one Playwright context and cookie
+jar for the fixed GitHub authorize flow and manifest-declared site callback.
+All selected groups are revalidated before key mutation; deterministic key
+names reconcile lookup/create/reveal retries. One credential per group and all
+selected sink routes commit atomically through the normal outbox.
 
 Live execution requires a durable identity reservation, exact mailbox/session
 leases, transient email/password references, and an attempt-local delayed OTP
@@ -200,8 +209,10 @@ value.
 
 The built-in `any2api` sink is a separate reviewed driver behind the same
 transactional outbox. Install one connector ID per panel instance and configure
-only `base_url` plus `admin_password_ref` in its profile subtree. Delivery
-mappings support fixture-verified Kiro/Grok collections and
+`base_url`, `admin_password_ref`, and the closed `delivery` object in its
+profile subtree. That object explicitly selects provider/cardinality plus the
+collection name/activation or singleton policy. Delivery mappings support
+fixture-verified Kiro/Grok collections and
 Cursor/ChatGPT/Blink singleton configuration. Collection writes require
 `activate: true` because the verified server always makes a newly created item
 active. Singleton writes require an explicit `merge` or `replace` policy.

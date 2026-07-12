@@ -11,11 +11,13 @@ const {
   refreshWithPlaywright,
   verifyWithPlaywright,
 } = require('../github/playwright-session');
+const { consumeWithPlaywright } = require('../oauth/playwright-consume');
 
 const LIVE_TASKS = new Set([
   'github.session.produce',
   'github.session.verify',
   'github.session.refresh',
+  'site.oauth.consume',
 ]);
 
 const FIXTURE_ONLY_FIELDS = new Set([
@@ -30,6 +32,7 @@ const DEFAULT_LIVE_FACTORIES = Object.freeze({
   'github.session.produce': liveProduceDependencies,
   'github.session.verify': liveVerifyDependencies,
   'github.session.refresh': liveRefreshDependencies,
+  'site.oauth.consume': liveOAuthDependencies,
 });
 
 function liveProduceDependencies({ request, readiness, registerSecret }) {
@@ -95,6 +98,20 @@ function liveRefreshDependencies({ request, readiness, registerSecret }) {
       deadline,
       signal,
       registerSecret,
+    }),
+  };
+}
+
+function liveOAuthDependencies({ request, readiness }) {
+  return {
+    consumeOAuth: (input) => consumeWithPlaywright({
+      ...input,
+      runDirectory: request.runDirectory,
+      executablePath: readiness.chromiumExecutable,
+      browser: request.config.browser,
+      leases: request.leases,
+      transientSecrets: request.transientSecrets,
+      checkpoint: request.config.selectedGroupsCheckpoint,
     }),
   };
 }

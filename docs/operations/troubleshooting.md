@@ -110,10 +110,42 @@ run's immutable profile `run.jobType`; valid fixture job types are
 
 ## OAuth reports no usable session
 
-Run the independent production profile and wait for success, or recreate the
-offline fixture state with `poolctl init --non-interactive --fixture`. Inspect
-resources for an active, non-quarantined, non-released `github-session` with no
-active lease.
+Run `github.session.produce` independently for the exact immutable profile
+revision and wait for success, or recreate offline fixture state with `poolctl
+init --non-interactive --fixture`. Live consumption derives session identity
+from that revision and `sourceIdentityRef`; a session from another revision is
+not a substitute. Inspect resources for the exact active, non-quarantined,
+non-released `github-session` with no conflicting lease. If it records
+`proxyAffinityRef`, that exact resource must still be available and healthy
+enough to lease; consumption never selects a replacement or falls back direct.
+
+## Live OAuth fails before or during key reconciliation
+
+An `invalid_config` failure before worker dispatch usually means the target is
+not selected in the immutable snapshot, the installed SiteManifest identity or
+version changed, `new-api-github-v1` declarations/endpoints do not cross-
+validate, selected key options are invalid, or a sink route cannot compile.
+Repair by installing a reviewed manifest or creating a new profile revision;
+do not inject endpoint/client-ID overrides into the job.
+
+`stale_remote_config` at `sites.<instance>.selected_groups` means at least one
+configured group disappeared. Group validation happens before any key mutation.
+Use the one-node `poolctl run resume` repair flow; do not add a replacement key
+manually and assume the batch partially succeeded.
+
+A fatal callback failure means the redirect origin/path boundary, single
+`code`, or exact `state` check failed, or the callback response shape was not
+the reviewed envelope. Verify the installed public declaration and currently
+served site behavior. Never replay a captured authorization code. A
+`site_key_identity_conflict` means the deterministic name appears multiple
+times or belongs to another group; inspect that remote state rather than
+changing the name after an ambiguous create.
+
+Ordinary target/transport/stale failures intentionally emit no session update.
+A GitHub login redirect alone yields `login_required`; an explicit suspension
+alone quarantines the session. If artifact persistence fails, the worker removes
+attempt-local artifacts already written for earlier groups and returns no
+candidate batch.
 
 ## Delivery retries without completing
 
@@ -128,10 +160,11 @@ revision. REST and MCP cannot bypass this checkpoint.
 
 Inspect the exact immutable profile, connector ID, and redacted delivery
 mapping. `base_url` must identify the intended instance and
-`admin_password_ref` must remain a supported secret reference. A first 401
-causes one re-login; a second 401 is `invalid_config`. HTTP 408, 425, 429, 5xx,
-deadline, cancellation, and transport failures are retryable without rerunning
-acquisition.
+`admin_password_ref` must remain a supported secret reference. The profile must
+also contain the closed `delivery` object from which that mapping was compiled.
+A first 401 causes one re-login; a second 401 is `invalid_config`. HTTP 408,
+425, 429, 5xx, deadline, cancellation, and transport failures are retryable
+without rerunning acquisition.
 
 For Kiro/Grok, confirm the mapping uses `cardinality: collection` and explicit
 `activate: true`. A deterministic target with different credential material is

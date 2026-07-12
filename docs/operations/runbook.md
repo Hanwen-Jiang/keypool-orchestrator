@@ -112,6 +112,37 @@ reports the safe worker checkpoint and leaves it paused; this milestone has no
 generic command that performs the external operator action or clears that
 checkpoint. Preserve it until a task-specific, tested resume adapter exists.
 
+## Consume a live site through GitHub OAuth
+
+Trigger `site.oauth.consume` independently from `github.session.produce`. Before
+the consumption job, verify:
+
+- the job uses the same immutable profile revision and `sourceIdentityRef` that
+  produced the session;
+- the derived `github-session` resource is `active`, has no conflicting lease,
+  and any stored `proxyAffinityRef` can be renewed exactly;
+- the target is selected under `sites.selected`, its selected groups and key
+  options still validate, and the installed manifest/version declares
+  `new-api-github-v1`;
+- `naming.key_template` renders bounded deterministic names;
+- every `sinks.selected` instance is installed and schema-valid, including an
+  Any2API `delivery` object where applicable;
+- GitHub worker readiness advertises `live`.
+
+The controller does not produce a replacement session or choose a replacement
+proxy. It projects the installed callback declaration, while Node makes the
+actual callback request inside the one Playwright context that owns the target
+cookie jar. Every selected group is revalidated before the first key mutation.
+Key reconciliation is lookup-before-create and re-list-after-ambiguous-create;
+do not change the name template to work around an uncertain response.
+
+A successful attempt yields one credential per selected group and queues all
+selected sink routes in one outbox transaction. If route compilation or batch
+validation fails, there is no partial credential/delivery batch. A target or
+transport failure does not damage the GitHub session. Only a GitHub login
+redirect changes it to `login_required`, and only explicit suspension
+quarantines it.
+
 ## Initialize and trigger
 
 ```bash
@@ -150,11 +181,12 @@ repair a sink outage. Verify the exact profile revision, selected sink
 manifest, secret references, sink health, and remote idempotency lookup before
 changing configuration.
 
-For Any2API, verify the delivery mapping's provider and cardinality before
-retrying. Kiro/Grok mappings must contain `activate: true`; creating either can
-switch the panel's active item. Cursor/ChatGPT/Blink mappings must explicitly
-choose `merge` or `replace`. `merge` preserves other known panel fields;
-`replace` clears them. Do not use a singleton route as a multi-account pool.
+For Any2API, verify the immutable profile's `delivery` provider/cardinality and
+the compiled outbox mapping before retrying. Kiro/Grok profile delivery requires
+`name_template` plus `activate: true`; creating either can switch the panel's
+active item. Cursor/ChatGPT/Blink requires `singleton_policy` of `merge` or
+`replace`. `merge` preserves other known panel fields; `replace` clears them.
+Do not use a singleton route as a multi-account pool.
 
 An Any2API attempt performs login, remote reconciliation, and only then a
 write. One 401 may refresh the admin session. A second 401, an unknown response
@@ -196,7 +228,8 @@ bounded stderr is sanitized before inclusion in errors. Diagnostic bundles omit
 resolved secret values and private runtime artifacts. For live GitHub attempts,
 they also omit email/password/OTP values, cookies, browser profiles, proxy URLs,
 page HTML, screenshots, query strings, worker error JSON, and quarantined
-session material.
+session material. Live site OAuth diagnostics additionally omit authorization
+codes/state, target cookies, revealed keys, and partial key artifacts.
 
 Build one owner-only bundle from persisted state with:
 

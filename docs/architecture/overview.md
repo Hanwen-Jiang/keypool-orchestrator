@@ -122,7 +122,17 @@ Validated create/update/quarantine resource updates are committed before the
 terminal worker result is classified. Verification can retain an active
 session, mark login required, or quarantine suspension. Production/refresh
 retain strict proxy affinity and replace owner-only material only on a valid
-active result. `site.oauth.consume` remains fixture-only in this milestone.
+active result.
+
+Live `site.oauth.consume` is a separate job and never invokes session
+production. Go validates the installed `new-api-github-v1` SiteManifest,
+leases the exact active session, and renews its exact proxy affinity. Node owns
+one attempt-local Playwright context and uses its cookie-aware request client
+for the fixed GitHub authorize flow plus the declared target callback. Go owns
+the callback declaration, resource update validation, normalization, and an
+atomic multi-credential outbox commit. Login-required updates the session;
+only explicit suspension quarantines it. Target-site failures do not damage the
+GitHub resource.
 
 ## Persistence boundaries
 

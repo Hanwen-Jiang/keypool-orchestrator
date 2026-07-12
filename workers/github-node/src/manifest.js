@@ -6,6 +6,7 @@ const LIVE_GITHUB_TASKS = new Set([
   'github.session.produce',
   'github.session.verify',
   'github.session.refresh',
+  'site.oauth.consume',
 ]);
 
 function manifest(readiness = fixtureReadiness()) {
@@ -19,7 +20,7 @@ function manifest(readiness = fixtureReadiness()) {
   return {
     schemaVersion: 'v1',
     workerId: 'github-node',
-    workerVersion: '0.3.0',
+    workerVersion: '0.4.0',
     protocolVersions: [PROTOCOL],
     capabilities: [
       capability('hello.echo'),

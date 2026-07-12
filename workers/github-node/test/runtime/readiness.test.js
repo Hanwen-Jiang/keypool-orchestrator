@@ -114,7 +114,7 @@ test('manifest advertises live only for implemented GitHub lifecycle tasks when 
   assert.deepEqual(modes['github.session.produce'], ['fixture', 'live']);
   assert.deepEqual(modes['github.session.verify'], ['fixture', 'live']);
   assert.deepEqual(modes['github.session.refresh'], ['fixture', 'live']);
-  assert.deepEqual(modes['site.oauth.consume'], ['fixture']);
+  assert.deepEqual(modes['site.oauth.consume'], ['fixture', 'live']);
   assert.deepEqual(modes['hello.echo'], ['fixture']);
   assert.equal(JSON.stringify(live).includes('/fixture/chromium'), false);
 });

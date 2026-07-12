@@ -32,6 +32,7 @@ type PreflightValidator interface {
 type AcquisitionResult struct {
 	Credential   sinks.CredentialRecord
 	Deliveries   []sinks.DeliveryInput
+	Acquisitions []sinks.EnqueueBatchInput
 	ResourceOnly bool
 }
 
@@ -235,7 +236,8 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 			return daemon.handleAcquisitionError(ctx, job, attempt, err)
 		}
 		if acquired.ResourceOnly {
-			if acquired.Credential.ID != "" || len(acquired.Deliveries) != 0 {
+			if legacyCredentialPresent(acquired.Credential) ||
+				len(acquired.Deliveries) != 0 || len(acquired.Acquisitions) != 0 {
 				return fmt.Errorf("resource-only acquisition cannot include credentials or deliveries")
 			}
 			if _, err := daemon.jobs.FinishAttempt(
@@ -250,10 +252,11 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 			_, err = daemon.transition(ctx, job, attempt.ID, workflow.StateSucceeded, "resource.succeeded")
 			return err
 		}
-		acquired.Credential.SourceJobID = job.ID
-		acquired.Credential.SourceAttemptID = attempt.ID
-		acquired.Credential.ProfileRevisionID = job.ProfileRevisionID
-		if _, _, err := daemon.outbox.Enqueue(ctx, acquired.Credential, acquired.Deliveries); err != nil {
+		batch, err := prepareAcquisitionBatch(acquired, job, attempt)
+		if err != nil {
+			return err
+		}
+		if _, _, err := daemon.outbox.EnqueueBatchWith(ctx, batch, nil); err != nil {
 			return fmt.Errorf("commit acquisition result: %w", err)
 		}
 		if _, err := daemon.jobs.FinishAttempt(
@@ -280,6 +283,51 @@ func (daemon *Daemon) RunJob(ctx context.Context, jobID string) error {
 		}
 	}
 	return daemon.deliverJob(ctx, job)
+}
+
+func prepareAcquisitionBatch(
+	acquired AcquisitionResult,
+	job jobs.Job,
+	attempt jobs.Attempt,
+) ([]sinks.EnqueueBatchInput, error) {
+	legacyCredential := legacyCredentialPresent(acquired.Credential)
+	legacyDeliveries := len(acquired.Deliveries) != 0
+	batchPresent := len(acquired.Acquisitions) != 0
+	if batchPresent && (legacyCredential || legacyDeliveries) {
+		return nil, fmt.Errorf("acquisition result cannot mix legacy and batch credentials")
+	}
+	var batch []sinks.EnqueueBatchInput
+	switch {
+	case batchPresent:
+		batch = make([]sinks.EnqueueBatchInput, len(acquired.Acquisitions))
+		for index, input := range acquired.Acquisitions {
+			batch[index] = sinks.EnqueueBatchInput{
+				Credential: input.Credential,
+				Deliveries: append([]sinks.DeliveryInput(nil), input.Deliveries...),
+			}
+		}
+	case legacyCredential && legacyDeliveries:
+		batch = []sinks.EnqueueBatchInput{{
+			Credential: acquired.Credential,
+			Deliveries: append([]sinks.DeliveryInput(nil), acquired.Deliveries...),
+		}}
+	default:
+		return nil, fmt.Errorf("acquisition result requires credentials and deliveries")
+	}
+	for index := range batch {
+		batch[index].Credential.SourceJobID = job.ID
+		batch[index].Credential.SourceAttemptID = attempt.ID
+		batch[index].Credential.ProfileRevisionID = job.ProfileRevisionID
+	}
+	return batch, nil
+}
+
+func legacyCredentialPresent(credential sinks.CredentialRecord) bool {
+	return credential.ID != "" || credential.DedupeKey != "" || credential.SiteID != "" ||
+		credential.Protocol != "" || credential.Platform != "" || credential.APIBaseURL != "" ||
+		credential.SecretRef != "" || credential.SourceIdentityRef != "" ||
+		credential.SourceJobID != "" || credential.SourceAttemptID != "" ||
+		credential.ProfileRevisionID != "" || credential.CreatedAt != "" || len(credential.Payload) != 0
 }
 
 func (daemon *Daemon) ensureRunningAttempt(
