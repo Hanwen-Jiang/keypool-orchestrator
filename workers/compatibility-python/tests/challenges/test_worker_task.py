@@ -29,6 +29,7 @@ def request(tmp_path: Path, challenge_type: str, *, interactive: bool = False) -
         .replace("+00:00", "Z"),
         "runDirectory": str(tmp_path),
         "config": {
+            "mode": "fixture",
             "providerId": "2captcha",
             "providerFixture": provider_fixture(),
             "challenge": {

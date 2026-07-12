@@ -15,6 +15,7 @@ class CompatibilityReadiness:
     reason: str
     enabled_modes: tuple[str, ...]
     mail_transports: tuple[str, ...]
+    remote_solver_ready: bool
 
 
 def evaluate_live_readiness(
@@ -24,21 +25,18 @@ def evaluate_live_readiness(
 ) -> CompatibilityReadiness:
     environment = os.environ if env is None else env
     if environment.get(LIVE_WORKER_ENVIRONMENT) != "1":
-        return _readiness(False, "disabled", ())
+        return _readiness(False, "disabled", (), False)
 
     probe = module_available or _module_available
-    transports = tuple(
-        transport
-        for transport, module in (
-            ("mail-api", "curl_cffi.requests"),
-            ("imap", "imaplib"),
-            ("pop3", "poplib"),
-        )
-        if _probe(probe, module)
+    curl_available = _probe(probe, "curl_cffi.requests")
+    transports = (
+        *(("mail-api",) if curl_available else ()),
+        *(("imap",) if _probe(probe, "imaplib") else ()),
+        *(("pop3",) if _probe(probe, "poplib") else ()),
     )
     if not transports:
-        return _readiness(False, "mail_transport_unavailable", ())
-    return _readiness(True, "ready", transports)
+        return _readiness(False, "mail_transport_unavailable", (), False)
+    return _readiness(True, "ready", transports, curl_available)
 
 
 def _module_available(name: str) -> bool:
@@ -56,10 +54,12 @@ def _readiness(
     live_ready: bool,
     reason: str,
     mail_transports: tuple[str, ...],
+    remote_solver_ready: bool,
 ) -> CompatibilityReadiness:
     return CompatibilityReadiness(
         live_ready=live_ready,
         reason=reason,
         enabled_modes=("fixture", "live") if live_ready else ("fixture",),
         mail_transports=mail_transports,
+        remote_solver_ready=remote_solver_ready,
     )

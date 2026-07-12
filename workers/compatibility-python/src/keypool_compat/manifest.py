@@ -8,13 +8,17 @@ from .runtime.readiness import CompatibilityReadiness, evaluate_live_readiness
 
 PROTOCOL = "keypool.worker/v1"
 LIVE_MAIL_TASKS = frozenset({"mail.otp.poll"})
+LIVE_SOLVER_TASKS = frozenset({"challenge.solve"})
 
 
 def manifest(readiness: CompatibilityReadiness | None = None) -> dict[str, Any]:
     current = readiness or evaluate_live_readiness()
 
     def capability(name: str) -> dict[str, Any]:
-        modes = current.enabled_modes if current.live_ready and name in LIVE_MAIL_TASKS else ("fixture",)
+        live = (current.live_ready and name in LIVE_MAIL_TASKS) or (
+            current.remote_solver_ready and name in LIVE_SOLVER_TASKS
+        )
+        modes = current.enabled_modes if live else ("fixture",)
         return {"name": name, "version": "v1", "modes": list(modes)}
 
     return {

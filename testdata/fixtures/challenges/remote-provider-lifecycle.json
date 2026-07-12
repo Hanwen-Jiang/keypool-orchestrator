@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "v1",
+  "providers": [
+    {
+      "providerId": "2captcha",
+      "capabilities": {
+        "turnstile": {
+          "task": {
+            "type": "TurnstileTaskProxyless",
+            "websiteURL": "https://fixture-site.invalid/register",
+            "websiteKey": "0x4AAAAAAFixtureKey",
+            "action": "signup"
+          },
+          "solution": {"token": "FIXTURE_TURNSTILE_SOLUTION"}
+        },
+        "hcaptcha": {
+          "task": {
+            "type": "HCaptchaTaskProxyless",
+            "websiteURL": "https://fixture-site.invalid/register",
+            "websiteKey": "10000000-fixture-hcaptcha-key",
+            "rqdata": "FIXTURE_RQDATA"
+          },
+          "solution": {"gRecaptchaResponse": "FIXTURE_HCAPTCHA_SOLUTION"}
+        },
+        "tencent": {
+          "task": {
+            "type": "TencentTaskProxyless",
+            "websiteURL": "https://fixture-site.invalid/register",
+            "appId": "197704874"
+          },
+          "solution": {
+            "ticket": "FIXTURE_TICKET",
+            "randstr": "FIXTURE_RANDSTR",
+            "appId": "197704874"
+          }
+        }
+      }
+    },
+    {
+      "providerId": "yescaptcha",
+      "capabilities": {
+        "turnstile": {
+          "task": {
+            "type": "TurnstileTaskProxyless",
+            "websiteURL": "https://fixture-site.invalid/register",
+            "websiteKey": "0x4AAAAAAFixtureKey"
+          },
+          "solution": {"token": "FIXTURE_YES_TURNSTILE_SOLUTION"}
+        },
+        "hcaptcha": {
+          "task": {
+            "type": "HCaptchaTaskProxyless",
+            "websiteURL": "https://fixture-site.invalid/register",
+            "websiteKey": "10000000-fixture-hcaptcha-key"
+          },
+          "solution": {"gRecaptchaResponse": "FIXTURE_YES_HCAPTCHA_SOLUTION"}
+        }
+      }
+    }
+  ],
+  "lifecycle": {
+    "create": {"errorId": 0, "taskId": "fixture-remote-task", "status": "accepted"},
+    "processing": {"errorId": 0, "status": "processing"},
+    "cancel": {"errorId": 0, "status": "cancelled"}
+  }
+}

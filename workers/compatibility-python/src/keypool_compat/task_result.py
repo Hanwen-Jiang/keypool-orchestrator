@@ -38,6 +38,7 @@ def failed(
     field: str,
     *,
     resume_checkpoint: str = "",
+    retryable: bool = False,
 ) -> dict[str, Any]:
     return {
         "schemaVersion": "v1",
@@ -48,14 +49,14 @@ def failed(
         "resourceUpdates": [],
         "diagnostics": {"summary": summary, "artifactRefs": []},
         "retry": {
-            "recommended": False,
+            "recommended": retryable,
             "category": category,
             **({"resumeCheckpoint": resume_checkpoint} if resume_checkpoint else {}),
         },
         "error": {
             "category": category,
             "message": summary,
-            "retryable": False,
+            "retryable": retryable,
             "details": {"field": field},
         },
     }

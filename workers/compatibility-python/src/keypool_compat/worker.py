@@ -315,11 +315,19 @@ def validate_request_mode(
     if not isinstance(capability, dict) or mode not in capability.get("modes", []):
         return -32004, "unsupported task mode"
     if mode == "live":
-        if request["taskType"] != "mail.otp.poll":
+        if request["taskType"] not in {"mail.otp.poll", "challenge.solve"}:
             return -32004, "unsupported task mode"
-        if "fixture" in request["config"]:
+        if request["taskType"] == "mail.otp.poll" and "fixture" in request["config"]:
             return -32005, "live task contains fixture-only configuration"
-    elif any(field in request["config"] for field in ("api", "imap", "pop3")):
+        if request["taskType"] == "challenge.solve" and any(
+            field in request["config"] for field in ("providerId", "providerFixture")
+        ):
+            return -32005, "live task contains fixture-only configuration"
+    elif request["taskType"] == "mail.otp.poll" and any(
+        field in request["config"] for field in ("api", "imap", "pop3")
+    ):
+        return -32005, "fixture task contains live-only configuration"
+    elif request["taskType"] == "challenge.solve" and "provider" in request["config"]:
         return -32005, "fixture task contains live-only configuration"
     return None
 

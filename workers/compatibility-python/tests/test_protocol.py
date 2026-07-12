@@ -384,6 +384,34 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(response["error"]["code"], -32005)
         self.worker.stop()
 
+    def test_live_challenge_mode_rejects_fixture_provider_before_acceptance(self) -> None:
+        self.worker.terminate()
+        self.worker = WorkerProcess({"KEYPOOL_ENABLE_LIVE_WORKERS": "1"})
+        self.worker.send(initialize_request())
+        initialized = self.worker.next_message()["result"]
+        capabilities = {
+            item["name"]: item["modes"] for item in initialized["manifest"]["capabilities"]
+        }
+        self.assertEqual(capabilities["challenge.solve"], ["fixture", "live"])
+
+        request = job_request(
+            job_id="job-live-challenge-gate",
+            attempt_id="attempt-live-challenge-gate",
+        )
+        request["taskType"] = "challenge.solve"
+        request["config"] = {
+            "mode": "live",
+            "providerId": "2captcha",
+            "providerFixture": {},
+            "challenge": {},
+        }
+        self.worker.send(
+            {"jsonrpc": "2.0", "id": 2, "method": "execute", "params": request}
+        )
+        response = self.worker.next_message()
+        self.assertEqual(response["error"]["code"], -32005)
+        self.worker.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
