@@ -61,8 +61,10 @@ remain in `docs/progress.md`.
   owns the immutable connector selection and secret resolution, persists a
   mailbox snapshot before browser dispatch, polls only through the attempt
   broker, supplies bounded durable message claims, and accepts only an exact
-  provenance-bound owner-only OTP artifact. The real stdio API path is proven;
-  equivalent full stdio IMAP/POP3 vertical slices remain pending.
+  provenance-bound owner-only OTP artifact. Real stdio API, IMAP, and POP3
+  paths are proven with loopback services; wrong-site, old-mail, reused-ID,
+  concurrent-claim, timeout/cancellation, process-failure, and non-fallback
+  behavior are covered without external mutation.
 - The default process and all container paths remain fixture-only. Compose and
   both separate worker wrappers map only exact
   `KEYPOOL_ENABLE_LIVE_WORKERS=1`; live-test authorization remains independent.

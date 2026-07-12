@@ -148,6 +148,122 @@ func TestCompatibilityOTPProviderRunsLiveAPIThroughRealStdioWorker(t *testing.T)
 	}
 }
 
+func TestCompatibilityRealStdioRejectsWrongOldAndReusedMessagesWithoutFallback(t *testing.T) {
+	var requests atomic.Int32
+	now := time.Now().UTC()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		call := requests.Add(1)
+		if request.Method != http.MethodPost ||
+			request.Header.Get("X-Fixture-Auth") != "Token FIXTURE_STDIO_MAIL_AUTH" {
+			t.Errorf("compatibility rejection request method=%s headers=%v", request.Method, request.Header)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		messages := []map[string]any{{
+			"id": "message-before", "from": "GitHub <noreply@github.com>",
+			"subject": "GitHub verification", "text": "Your verification code is: O1L2D3",
+			"html": "", "received_at": now.Add(-time.Minute).Format(time.RFC3339Nano),
+		}}
+		if call > 1 {
+			messages = append(messages,
+				map[string]any{
+					"id": "message-wrong-site", "from": "Fixture <noreply@attacker.invalid>",
+					"subject": "GitHub verification", "text": "Your verification code is: W1R2N3",
+					"html": "", "received_at": now.Add(time.Second).Format(time.RFC3339Nano),
+				},
+				map[string]any{
+					"id": "message-too-old", "from": "GitHub <noreply@github.com>",
+					"subject": "GitHub verification", "text": "Your verification code is: O4L5D6",
+					"html": "", "received_at": now.Add(-10 * time.Minute).Format(time.RFC3339Nano),
+				},
+				map[string]any{
+					"id": "message-reused", "from": "GitHub <noreply@github.com>",
+					"subject": "GitHub verification", "text": "Your verification code is: R4E5U6",
+					"html": "", "received_at": now.Add(time.Second).Format(time.RFC3339Nano),
+				},
+			)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(map[string]any{
+			"data": map[string]any{"messages": messages, "next_cursor": ""},
+		})
+	}))
+	defer server.Close()
+
+	repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve rejection repository root: %v", err)
+	}
+	repositoryRoot, err = filepath.EvalSymlinks(repositoryRoot)
+	if err != nil {
+		t.Fatalf("canonicalize rejection repository root: %v", err)
+	}
+	t.Setenv("KEYPOOL_TEST_STDIO_MAIL_ADDRESS", "fixture.user@recipient.invalid")
+	t.Setenv("KEYPOOL_TEST_STDIO_MAIL_AUTH", "FIXTURE_STDIO_MAIL_AUTH")
+	process := workers.ProcessSpec{
+		Command:   filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
+		Directory: repositoryRoot, Env: []string{
+			"KEYPOOL_APP_ROOT=" + repositoryRoot,
+			"KEYPOOL_ENABLE_LIVE_WORKERS=1",
+		},
+	}
+	supervisor := workers.NewSupervisor(workers.SupervisorOptions{
+		Resolver: secrets.NewResolver(secrets.ResolverOptions{}),
+	})
+	var lastResult contracts.JobResult
+	provider, err := newCompatibilityOTPProvider(compatibilityOTPProviderOptions{
+		Process: process,
+		Claims:  &compatibilityClaimReader{messageIDs: []string{"message-reused"}},
+		Now:     time.Now,
+		Dispatch: func(ctx context.Context, input workers.DispatchInput) (contracts.JobResult, error) {
+			result, dispatchErr := supervisor.Dispatch(ctx, input, nil)
+			lastResult = result
+			return result, dispatchErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("create rejection compatibility provider: %v", err)
+	}
+	runDirectory := otpRunDirectory(t)
+	profile := compatibilityLoopbackAPIProfileJSON(t, server.URL)
+	startedAt := time.Now().UTC()
+	prepare := compatibilityPrepareInput(startedAt, runDirectory, profile)
+	prepare.Deadline = startedAt.Add(2 * time.Second)
+	prepare.MailboxLease.ExpiresAt = startedAt.Add(3 * time.Second)
+	prepare.AddressSecretReference = secrets.Reference{
+		Scheme: secrets.SchemeEnv, Locator: "KEYPOOL_TEST_STDIO_MAIL_ADDRESS",
+	}
+	prepared, err := provider.Prepare(context.Background(), prepare)
+	if err != nil {
+		t.Fatalf("prepare rejection compatibility provider: %v worker_error=%#v", err, lastResult.Error)
+	}
+	_, err = provider.PollAndClaim(context.Background(), OTPPollInput{
+		IdentityRef: prepare.IdentityRef, Purpose: prepare.Purpose,
+		Deadline: prepare.Deadline, Snapshot: prepared.Snapshot,
+	})
+	var providerError *OTPProviderError
+	manualTimeout := errors.As(err, &providerError) && providerError.Category == "manual_required" &&
+		providerError.ReasonCode == "manual_action_required" &&
+		providerError.Checkpoint == "mail.otp.resend" && lastResult.Status == "failed"
+	deadlineCancellation := (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) &&
+		lastResult.Status == "cancelled"
+	if !manualTimeout && !deadlineCancellation {
+		t.Fatalf(
+			"rejected-message compatibility error=%#v raw=%v requests=%d worker=%#v",
+			providerError, err, requests.Load(), lastResult.Error,
+		)
+	}
+	if requests.Load() < 2 {
+		t.Fatalf("rejected-message requests=%d result=%#v", requests.Load(), lastResult)
+	}
+	artifact := filepath.Join(
+		runDirectory, "artifacts", "mail-otp-github-signup.secret",
+	)
+	if _, statErr := os.Lstat(artifact); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("rejected messages created OTP artifact: %v", statErr)
+	}
+}
+
 func compatibilityLoopbackAPIProfileJSON(t *testing.T, endpoint string) string {
 	t.Helper()
 	message := map[string]any{

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,6 +252,59 @@ func TestCompatibilityPrepareFailureKeepsTypedStaleCheckpoint(t *testing.T) {
 	}
 	if dispatchCalls != 0 {
 		t.Fatalf("stale compatibility preparation reached GitHub dispatch %d time(s)", dispatchCalls)
+	}
+}
+
+func TestCompatibilityDispatchFailureMappingIsClosedAndDoesNotFallback(t *testing.T) {
+	now := time.Now().UTC()
+	tests := []struct {
+		name        string
+		dispatchErr error
+		category    string
+		reasonCode  string
+		contextErr  error
+	}{
+		{name: "unavailable", dispatchErr: workers.ErrWorkerUnavailable, category: "transient_network", reasonCode: "provider_unavailable"},
+		{name: "interrupted", dispatchErr: workers.ErrWorkerInterrupted, category: "transient_network", reasonCode: "provider_unavailable"},
+		{name: "unsupported", dispatchErr: workers.ErrUnsupportedCapability, category: "unsupported_capability", reasonCode: "unsupported"},
+		{name: "unexpected", dispatchErr: fmt.Errorf("PRIVATE_PROVIDER_PROCESS_TEXT"), category: "fatal", reasonCode: "provider_failed"},
+		{name: "cancelled", dispatchErr: context.Canceled, contextErr: context.Canceled},
+		{name: "deadline", dispatchErr: context.DeadlineExceeded, contextErr: context.DeadlineExceeded},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dispatchCalls := 0
+			provider, err := newCompatibilityOTPProvider(compatibilityOTPProviderOptions{
+				Process: workers.ProcessSpec{Command: "/fixture/compatibility"},
+				Claims:  &compatibilityClaimReader{}, Now: func() time.Time { return now },
+				Dispatch: func(context.Context, workers.DispatchInput) (contracts.JobResult, error) {
+					dispatchCalls++
+					return contracts.JobResult{}, test.dispatchErr
+				},
+			})
+			if err != nil {
+				t.Fatalf("create %s failure provider: %v", test.name, err)
+			}
+			_, err = provider.Prepare(
+				context.Background(),
+				compatibilityPrepareInput(now, otpRunDirectory(t), compatibilityAPIProfileJSON(t)),
+			)
+			if test.contextErr != nil {
+				if !errors.Is(err, test.contextErr) {
+					t.Fatalf("%s compatibility context error=%v", test.name, err)
+				}
+			} else {
+				var providerError *OTPProviderError
+				if !errors.As(err, &providerError) || providerError.Category != test.category ||
+					providerError.ReasonCode != test.reasonCode ||
+					strings.Contains(err.Error(), "PRIVATE_PROVIDER_PROCESS_TEXT") {
+					t.Fatalf("%s compatibility provider error=%#v raw=%v", test.name, providerError, err)
+				}
+			}
+			if dispatchCalls != 1 {
+				t.Fatalf("%s compatibility dispatch calls=%d", test.name, dispatchCalls)
+			}
+		})
 	}
 }
 
