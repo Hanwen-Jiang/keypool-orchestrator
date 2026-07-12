@@ -1,0 +1,59 @@
+# Completion Audit
+
+**Audit date:** 2026-07-12
+**Audited commit:** `b190fe7`
+**Authority:** `docs/goal-prompts/2026-07-11-build-go-keypool-orchestrator.md`
+
+This audit distinguishes implemented packages from user-reachable production
+flows. A unit test proves the package behavior it executes; it does not prove
+that `poolctl`, `poold`, or `poolmcp` composes that package for a new user.
+
+## Proven Gates
+
+| Requirement | Direct evidence |
+| --- | --- |
+| Worker Protocol v1 and eight v1 schemas | `make test-contract`, `make schema`, and the Go/Node/Python black-box runners |
+| SQLite state, immutable profiles, leases, recovery, and transactional outbox | `internal/database`, `internal/profiles`, `internal/jobs`, `internal/daemon`, and `internal/sinks` race suites |
+| Fixture-backed GitHub production/OAuth and mail-register pipelines | `test/e2e` plus `cmd/poold.TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox`; final state is 2 credentials, 2 deliveries, and 2 local records |
+| API/IMAP/POP contracts, OTP correlation, site families, challenges, and typed unknown behavior | 46 compatibility-worker tests and the shared Worker Protocol suite |
+| Managed LLM protocol clients and Prompt-Pack/MCP proposal parity | `internal/llm`, `internal/promptpack`, `internal/mcp`, and `internal/registry` race suites |
+| Offline source characterization still matches the read-only evidence | `GITHUB_REGISTER_SOURCE=... npm --prefix migration/characterization/github-node test` reports 8/8; `SUB2API_SCRIPTS_SOURCE=... .venv/bin/pytest migration/characterization/compatibility-python -q` reports 10/10 |
+| Default repository checks, dependency audit, and secret/history scan | `make clean verify`, `make test-race`, `make dependency-audit`, and `make release-scan` pass at `b190fe7` |
+
+## Incomplete Production Composition
+
+| Goal requirement | Current evidence | Missing proof or implementation |
+| --- | --- | --- |
+| Interactive, capability-driven `poolctl profile create` | `internal/config` generates questions and `internal/wizard` executes/repairs them in unit tests | `internal/cli/profile.go` accepts only `--config-json`; no CLI command imports or invokes the wizard, discovers selections, displays a redacted diff, or persists after terminal confirmation |
+| Stale-option repair through `poolctl run resume` | `internal/wizard.Repairer` proves one-node repair in unit tests | `internal/cli/run.go` resumes job state only and does not load or execute a persisted wizard checkpoint |
+| Wizard-selected schedules and independent GitHub stock policy | Scheduler policies and persistence are tested directly | No CLI or profile-commit path installs a schedule from wizard output |
+| Multiple local/Sub2API/custom sinks in the production daemon | All sink implementations and multi-panel tests pass | `cmd/poold` constructs only one local sink and `localSinkResolver`; Sub2API/custom configuration is not resolved for real daemon delivery |
+| Managed-AI works when configured | Provider clients and Managed-AI/Prompt-Pack parity are tested as packages | No `poold` or `poolctl` entrypoint loads LLM configuration and executes the managed proposal workflow |
+| Extracted Node Playwright acquisition and Python compatibility execution | Narrow source behavior is hash-characterized; worker modules expose fixture-backed boundaries | Both worker manifests advertise only `modes: ["fixture"]`; the Node worker has no concrete Playwright browser adapter, and the compatibility stdio tasks do not compose live API/IMAP/POP/site transports |
+| Legacy migration available to a new user | Read-only importer package tests pass | No CLI command invokes the importer or writes its redacted migration report |
+| Sanitized diagnostics available operationally | Diagnostic builder tests pass | No CLI/API operation invokes the builder for a run |
+
+## External Gates
+
+| Requirement | Status |
+| --- | --- |
+| `docker compose config/build/up` and container fixture smoke | Not run because Docker CLI is absent on the audit host |
+| Final GitHub organization/module path | Requires owner decision |
+| Software license | Requires owner decision; no `LICENSE` exists |
+
+## Execution Order
+
+1. Wire the existing schema-driven wizard into `poolctl profile create`, with
+   terminal and deterministic test IO, installed-registry option discovery,
+   redacted confirmation, and immutable commit.
+2. Persist and reopen stale-configuration checkpoints through `poolctl run
+   resume`, then install selected schedule policies from confirmed profiles.
+3. Replace the local-only daemon sink resolver with a profile/registry-backed
+   local/Sub2API/custom resolver.
+4. Add a managed proposal entrypoint that composes `internal/llm`, MCP tools,
+   verification, and registry approval without weakening Prompt-Pack mode.
+5. Expose legacy import and diagnostic bundle operations.
+6. Add explicitly enabled non-fixture worker modes behind the existing
+   interfaces and live-resource gates; keep default tests offline.
+7. Run the Docker gate, then obtain publication decisions and repeat the full
+   release audit.

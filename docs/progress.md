@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** Phase 7 distribution and publication readiness.
+**Current phase:** completion audit and production integration gaps.
 **Last updated:** 2026-07-12.
 
 ## Decisions
@@ -52,6 +52,7 @@
 - Distribution security baselines pin Go 1.26.5, Playwright 1.61.1, and pip 26.1.2 across local contracts, CI, release, and image builds. Dependency audit failures are fixed at their source rather than excluded.
 - The checked-in Compose API token is an explicitly inert fixture for loopback-only startup. Non-fixture or non-loopback use requires an external secret file selected through `KEYPOOL_API_TOKEN_FILE`.
 - Release scanning covers tracked working-tree content, untracked content, forbidden runtime paths, and every reachable Git blob without printing matched values.
+- Completion claims require a user-reachable production call chain. Internal package tests do not by themselves prove that `poolctl`, `poold`, or `poolmcp` composes the tested capability.
 - No license is selected without user confirmation.
 
 ## Completed Evidence Checks
@@ -112,6 +113,18 @@
 - [x] The production `poold` entrypoint performs recovery, probes both real stdio workers, exposes authenticated REST plus unauthenticated readiness, runs scheduler and sequential job polling loops, routes local outbox deliveries, and shuts HTTP/runtime loops down within bounds. The full fixture test completes GitHub production, OAuth consumption, and mail registration with 2 credentials, 2 deliveries, and 2 owner-only local records.
 - [x] Documentation now covers CLI-first quickstart, architecture, configuration, connectors, AI slots/MCP, migration, operations, backup/restore, troubleshooting, security, contribution, and release. CI covers all language checks, race/contracts/schemas, dependency audit, secret/history scans, container builds, and an explicitly gated live-test job; release remains fail-closed without an owner-selected `LICENSE`.
 - [x] Fresh Task 18 local verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, `make release-scan`, `go test ./internal/distribution -race -count=1`, focused `cmd/poold` race tests, both worker entrypoint health/help probes, Python wheelhouse construction, actionlint 1.7.7, and `git diff --check` pass. Go/Node/Python audits report no known vulnerabilities and both secret scans report `findings=0`.
+- [x] Fresh completion-audit source characterization: the hash-pinned read-only GitHub suite passes 8/8 and the compatibility suite passes 10/10 without loading source runtime state or invoking live mutation.
+
+## Completion Audit Gaps
+
+- [ ] `poolctl profile create` must invoke the capability-driven wizard, discover installed choices, display a redacted diff, and persist only after explicit terminal confirmation.
+- [ ] `poolctl run resume` must reopen a persisted stale-option checkpoint and apply either a run-only override or a new immutable profile revision.
+- [ ] Confirmed profile trigger policies must install persistent schedules, including independent GitHub-session stock policy.
+- [ ] Production `poold` must resolve configured local, Sub2API, and custom sinks rather than only a startup-wide local sink.
+- [ ] Managed-AI must have a production entrypoint that composes the LLM client with MCP verification/registry lifecycle; Prompt-Pack mode is already reachable through `poolmcp`.
+- [ ] Legacy import and diagnostic bundle builders need user-facing operations.
+- [ ] Non-fixture worker modes need concrete Playwright and compatibility transport composition behind explicit live-resource gates; both manifests currently advertise fixture mode only.
+- [ ] Docker Compose build/up/smoke and the publication decisions remain external gates.
 
 ## Phase Gates
 
@@ -191,4 +204,4 @@
 
 ## Exact Next Task
 
-On a Docker-capable host, run `docker compose config --quiet`, `docker compose build --no-cache`, `docker compose up -d --wait`, initialize fixtures, execute `fixture-github-production`, `fixture-github`, and `fixture-mail`, verify both worker statuses plus 2 credentials/2 deliveries/2 local records, and finish with `docker compose down -v`. After that gate, obtain the owner's final GitHub organization/module-path and software-license decisions before publication.
+Implement the first completion-audit gap with strict TDD: connect the existing capability-driven question generator and wizard engine to `poolctl profile create`, using installed registry manifests/options, terminal-safe secret input, a fully redacted confirmation diff, and immutable persistence only after explicit confirmation. Preserve the existing `--config-json` automation path. Then continue through the ordered gaps in `docs/audit/completion-audit.md`; the Docker and publication gates remain last.
