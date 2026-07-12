@@ -436,6 +436,24 @@ challenge, and worker failures are otherwise neutral. Production persists the
 selected logical resource as `proxyAffinityRef`; verification and refresh
 renew that exact affinity and never select a replacement or fall back to direct.
 
+The guided mail boundary exposes three separate AddressSource connectors. A
+selected connector contributes only its own fields; choosing one mode never
+asks for another mode's endpoint, domain, template, or pool reference:
+
+| Connector | `source` | Mode-specific configuration |
+| --- | --- | --- |
+| `mail-address-static-pool` | `static-pool` | Owner-managed `pool_ref`; pool identities remain secret material rather than profile values |
+| `mail-address-catch-all-domain` | `catch-all-domain` | Catch-all `domain` and a bounded `local_part_template` containing `{random}` |
+| `mail-address-allocation-api` | `allocation-api` | Allocation URL/method and the declarative response address path |
+
+All three declare unique `allowed_domains` plus a `retrieval_providers` object.
+The object must contain exactly one entry for every allowed domain, with no
+extra domains, and every value must equal the immutable profile's selected
+`connectors.mail-message` ID. A catch-all domain must itself be in that map.
+The profile planner enforces this cross-connector proof after collecting the
+manifest fields and before confirmation. Custom address connectors that do not
+declare this built-in shape retain their own schema contract.
+
 The worker process gate must advertise `live` before this shape can dispatch.
 The controller then reserves the identity, leases the exact mailbox, and
 acquires the final proxy binding. OTP is delayed until the browser requests it through the
