@@ -178,7 +178,9 @@ func TestContainerLiveWorkerGateDefaultsOffAndMapsOnlyExactOne(t *testing.T) {
 	if got := document.Services["poold"].Environment["KEYPOOL_ENABLE_LIVE_WORKERS"]; got != "${KEYPOOL_ENABLE_LIVE_WORKERS:-0}" {
 		t.Fatalf("Compose live-worker gate=%q", got)
 	}
-	for _, relative := range []string{"Dockerfile", "workers/github-node/Dockerfile"} {
+	for _, relative := range []string{
+		"Dockerfile", "workers/github-node/Dockerfile", "workers/compatibility-python/Dockerfile",
+	} {
 		content := readFile(t, filepath.Join(root, filepath.FromSlash(relative)))
 		if !strings.Contains(content, "KEYPOOL_ENABLE_LIVE_WORKERS=0") {
 			t.Errorf("%s does not default live workers off", relative)
@@ -247,7 +249,7 @@ func TestLiveWorkerFlagCannotAuthorizeLiveTests(t *testing.T) {
 	}
 }
 
-func TestContainerLiveWorkerGateReachesSeparateGitHubWorker(t *testing.T) {
+func TestContainerLiveWorkerGateReachesSeparateWorkers(t *testing.T) {
 	root := repositoryRoot(t)
 	temporary := t.TempDir()
 	dockerCapture := filepath.Join(temporary, "docker")
@@ -258,29 +260,33 @@ func TestContainerLiveWorkerGateReachesSeparateGitHubWorker(t *testing.T) {
 	if err := os.Mkdir(runRoot, 0o700); err != nil {
 		t.Fatalf("create separate worker run root: %v", err)
 	}
-	entrypoint := filepath.Join(root, "scripts", "worker-docker-github.sh")
-	for _, test := range []struct {
-		value string
-		want  string
-	}{
-		{value: "", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
-		{value: "true", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
-		{value: "1", want: "KEYPOOL_ENABLE_LIVE_WORKERS=1"},
-	} {
-		t.Run("value_"+test.value, func(t *testing.T) {
-			command := exec.Command("sh", entrypoint)
-			command.Env = []string{
-				"PATH=" + temporary + ":" + os.Getenv("PATH"),
-				"KEYPOOL_RUN_ROOT=" + runRoot,
-				"KEYPOOL_ENABLE_LIVE_WORKERS=" + test.value,
-			}
-			output, err := command.CombinedOutput()
-			if err != nil {
-				t.Fatalf("run separate worker wrapper with %q: %v output=%s", test.value, err, output)
-			}
-			if strings.Count(string(output), "KEYPOOL_ENABLE_LIVE_WORKERS=") != 1 ||
-				!strings.Contains(string(output), test.want+"\n") {
-				t.Fatalf("separate worker value=%q output=%s want %q", test.value, output, test.want)
+	for _, wrapper := range []string{"worker-docker-github.sh", "worker-docker-compatibility.sh"} {
+		t.Run(wrapper, func(t *testing.T) {
+			entrypoint := filepath.Join(root, "scripts", wrapper)
+			for _, test := range []struct {
+				value string
+				want  string
+			}{
+				{value: "", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
+				{value: "true", want: "KEYPOOL_ENABLE_LIVE_WORKERS=0"},
+				{value: "1", want: "KEYPOOL_ENABLE_LIVE_WORKERS=1"},
+			} {
+				t.Run("value_"+test.value, func(t *testing.T) {
+					command := exec.Command("sh", entrypoint)
+					command.Env = []string{
+						"PATH=" + temporary + ":" + os.Getenv("PATH"),
+						"KEYPOOL_RUN_ROOT=" + runRoot,
+						"KEYPOOL_ENABLE_LIVE_WORKERS=" + test.value,
+					}
+					output, err := command.CombinedOutput()
+					if err != nil {
+						t.Fatalf("run separate worker wrapper with %q: %v output=%s", test.value, err, output)
+					}
+					if strings.Count(string(output), "KEYPOOL_ENABLE_LIVE_WORKERS=") != 1 ||
+						!strings.Contains(string(output), test.want+"\n") {
+						t.Fatalf("separate worker value=%q output=%s want %q", test.value, output, test.want)
+					}
+				})
 			}
 		})
 	}
@@ -528,11 +534,18 @@ func TestLiveWorkerOperatorDocumentationCoversGuardAndRuntimeBoundaries(t *testi
 		"--enable-live-workers",
 		"KEYPOOL_ENABLE_LIVE_WORKERS",
 		"enabledModes",
+		"enabledTransports",
 		"readinessReason",
+		"mail_transport_unavailable",
+		"mail-message-api",
+		"mail-message-imap",
+		"mail-message-pop3",
 		"no live-to-fixture fallback",
 	})
 	requireDocumentationTokens(t, root, "docs/operations/runbook.md", []string{
 		"delayed OTP",
+		"enabledTransports",
+		"mail-message-api",
 		"proxy",
 		"quarantine",
 		"worker.manual-required",
@@ -540,6 +553,8 @@ func TestLiveWorkerOperatorDocumentationCoversGuardAndRuntimeBoundaries(t *testi
 	})
 	requireDocumentationTokens(t, root, "docs/operations/troubleshooting.md", []string{
 		"readinessReason",
+		"enabledTransports",
+		"mail_transport_unavailable",
 		"KEYPOOL_ENABLE_LIVE_WORKERS",
 		"manual",
 		"proxy",

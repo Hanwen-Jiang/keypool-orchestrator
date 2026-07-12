@@ -124,6 +124,68 @@ func TestLiveWorkerHealthProjectionIsClosedAndSanitized(t *testing.T) {
 	}
 }
 
+func TestCompatibilityWorkerHealthProjectionIsClosedAndSanitized(t *testing.T) {
+	health := workers.HealthResult{
+		Status: "healthy",
+		Details: map[string]any{
+			"enabledModes":   []any{"fixture", "live"},
+			"mailTransports": []any{"mail-api", "imap", "pop3"},
+			"mailReadiness":  "ready",
+			"privatePath":    "/private/fixture/mail-client",
+			"arbitrary":      "MUST_NOT_APPEAR",
+		},
+	}
+	projection, err := projectWorkerHealth("compatibility", health)
+	if err != nil {
+		t.Fatalf("project sanitized compatibility health: %v", err)
+	}
+	encoded, err := json.Marshal(projection)
+	if err != nil {
+		t.Fatalf("encode compatibility health projection: %v", err)
+	}
+	if string(encoded) != `{"status":"healthy","enabledModes":["fixture","live"],"enabledTransports":["mail-api","imap","pop3"],"readinessReason":"ready"}` {
+		t.Fatalf("compatibility health projection=%s", encoded)
+	}
+
+	fixtureOnly, err := projectWorkerHealth("compatibility", workers.HealthResult{
+		Status: "healthy",
+		Details: map[string]any{
+			"enabledModes": []string{"fixture"}, "mailTransports": []string{},
+			"mailReadiness": "disabled",
+		},
+	})
+	if err != nil {
+		t.Fatalf("project fixture-only compatibility health: %v", err)
+	}
+	fixtureJSON, err := json.Marshal(fixtureOnly)
+	if err != nil {
+		t.Fatalf("encode fixture-only compatibility health: %v", err)
+	}
+	if string(fixtureJSON) != `{"status":"healthy","enabledModes":["fixture"],"readinessReason":"disabled"}` {
+		t.Fatalf("fixture-only compatibility health projection=%s", fixtureJSON)
+	}
+
+	invalidDetails := []map[string]any{
+		{"enabledModes": []any{"fixture", "live"}, "mailTransports": []any{}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture"}, "mailTransports": []any{"imap"}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture", "live"}, "mailTransports": []any{"imap"}, "mailReadiness": "disabled"},
+		{"enabledModes": []any{"fixture"}, "mailTransports": []any{"imap"}, "mailReadiness": "disabled"},
+		{"enabledModes": []any{"fixture"}, "mailTransports": []any{}, "mailReadiness": "private_path_value"},
+		{"enabledModes": []any{"fixture", "unknown"}, "mailTransports": []any{"imap"}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture", "live"}, "mailTransports": []any{"smtp"}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture", "live"}, "mailTransports": []any{"pop3", "imap"}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture", "live"}, "mailTransports": []any{"imap", "imap"}, "mailReadiness": "ready"},
+		{"enabledModes": []any{"fixture"}, "mailReadiness": "disabled"},
+	}
+	for _, details := range invalidDetails {
+		if _, err := projectWorkerHealth(
+			"compatibility", workers.HealthResult{Status: "healthy", Details: details},
+		); err == nil {
+			t.Fatalf("invalid compatibility health details were accepted: %#v", details)
+		}
+	}
+}
+
 func TestRunLiveWorkerFlagControlsRealHealthProbe(t *testing.T) {
 	repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -167,6 +229,12 @@ func TestRunLiveWorkerFlagControlsRealHealthProbe(t *testing.T) {
 		}
 	} else if !reflect.DeepEqual(github.EnabledModes, []string{"fixture"}) {
 		t.Fatalf("unready live-worker modes=%v reason=%s", github.EnabledModes, github.ReadinessReason)
+	}
+	compatibility := status.Workers["compatibility"]
+	if compatibility.Status != "healthy" || compatibility.ReadinessReason != "ready" ||
+		!reflect.DeepEqual(compatibility.EnabledModes, []string{"fixture", "live"}) ||
+		!reflect.DeepEqual(compatibility.EnabledTransports, []string{"mail-api", "imap", "pop3"}) {
+		t.Fatalf("explicit compatibility live-worker health=%#v", compatibility)
 	}
 }
 
@@ -794,7 +862,8 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 	compatibility := status.Workers["compatibility"]
 	if github.Status != "healthy" || !reflect.DeepEqual(github.EnabledModes, []string{"fixture"}) ||
 		github.ReadinessReason != "disabled" || compatibility.Status != "healthy" ||
-		len(compatibility.EnabledModes) != 0 || compatibility.ReadinessReason != "" {
+		!reflect.DeepEqual(compatibility.EnabledModes, []string{"fixture"}) ||
+		len(compatibility.EnabledTransports) != 0 || compatibility.ReadinessReason != "disabled" {
 		t.Fatalf("poold worker readiness=%#v", status.Workers)
 	}
 }

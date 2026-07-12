@@ -34,9 +34,10 @@ const httpShutdownTimeout = 5 * time.Second
 const liveWorkerEnvironment = "KEYPOOL_ENABLE_LIVE_WORKERS"
 
 type workerHealthProjection struct {
-	Status          string   `json:"status"`
-	EnabledModes    []string `json:"enabledModes,omitempty"`
-	ReadinessReason string   `json:"readinessReason,omitempty"`
+	Status            string   `json:"status"`
+	EnabledModes      []string `json:"enabledModes,omitempty"`
+	EnabledTransports []string `json:"enabledTransports,omitempty"`
+	ReadinessReason   string   `json:"readinessReason,omitempty"`
 }
 
 func main() {
@@ -177,7 +178,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			GitHubWorker:        workerProcesses[0].spec,
 			CompatibilityWorker: workerProcesses[1].spec,
 			RunRoot:             absoluteRunRoot, FixtureRoot: realFixtureRoot,
-			SecretResolver: resolver,
+			SecretResolver: resolver, EnableLiveOTP: *enableLiveWorkers,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "poold: configure acquisition pipeline: %v\n", err)
@@ -301,6 +302,30 @@ func controllerWorkerSpec(command, directory string, enableLive bool) workers.Pr
 
 func projectWorkerHealth(name string, health workers.HealthResult) (workerHealthProjection, error) {
 	projection := workerHealthProjection{Status: health.Status}
+	if name == "compatibility" {
+		modes, ok := workerHealthModes(health.Details["enabledModes"])
+		if !ok {
+			return workerHealthProjection{}, fmt.Errorf("compatibility worker modes are invalid")
+		}
+		transports, ok := workerHealthTransports(health.Details["mailTransports"])
+		if !ok {
+			return workerHealthProjection{}, fmt.Errorf("compatibility worker transports are invalid")
+		}
+		reason, ok := health.Details["mailReadiness"].(string)
+		if !ok || !compatibilityReadinessReason(reason) {
+			return workerHealthProjection{}, fmt.Errorf("compatibility worker readiness reason is invalid")
+		}
+		liveReady := len(modes) == 2 && modes[0] == "fixture" && modes[1] == "live"
+		fixtureOnly := len(modes) == 1 && modes[0] == "fixture"
+		if (reason == "ready" && (!liveReady || len(transports) == 0)) ||
+			(reason != "ready" && (!fixtureOnly || len(transports) != 0)) {
+			return workerHealthProjection{}, fmt.Errorf("compatibility worker readiness details are inconsistent")
+		}
+		projection.EnabledModes = modes
+		projection.EnabledTransports = transports
+		projection.ReadinessReason = reason
+		return projection, nil
+	}
 	if name != "github" {
 		return projection, nil
 	}
@@ -348,10 +373,48 @@ func workerHealthModes(value any) ([]string, bool) {
 	return nil, false
 }
 
+func workerHealthTransports(value any) ([]string, bool) {
+	var transports []string
+	switch typed := value.(type) {
+	case []string:
+		transports = append([]string(nil), typed...)
+	case []any:
+		transports = make([]string, len(typed))
+		for index, item := range typed {
+			transport, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			transports[index] = transport
+		}
+	default:
+		return nil, false
+	}
+	positions := map[string]int{"mail-api": 0, "imap": 1, "pop3": 2}
+	previous := -1
+	for _, transport := range transports {
+		position, ok := positions[transport]
+		if !ok || position <= previous {
+			return nil, false
+		}
+		previous = position
+	}
+	return transports, true
+}
+
 func githubReadinessReason(value string) bool {
 	switch value {
 	case "disabled", "ready", "playwright_unavailable", "playwright_version_mismatch",
 		"chromium_unavailable", "chromium_not_executable":
+		return true
+	default:
+		return false
+	}
+}
+
+func compatibilityReadinessReason(value string) bool {
+	switch value {
+	case "disabled", "ready", "mail_transport_unavailable":
 		return true
 	default:
 		return false

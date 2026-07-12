@@ -40,7 +40,7 @@ sets the variable to `0` in both child process environments unless the
 The Compose entrypoint exposes this as
 `KEYPOOL_ENABLE_LIVE_WORKERS=${KEYPOOL_ENABLE_LIVE_WORKERS:-0}` and maps only
 the exact value `1`; values such as `true`, `yes`, or `01` remain disabled.
-The separate GitHub worker container wrapper applies the same normalization.
+Both separate worker container wrappers apply the same normalization.
 
 GitHub health in the `poold` startup document has this closed projection:
 
@@ -58,6 +58,25 @@ explicit gate, `enabledModes` is `["fixture", "live"]` and
 `playwright_unavailable`, `playwright_version_mismatch`,
 `chromium_unavailable`, and `chromium_not_executable`. Paths and arbitrary
 health values are never projected.
+
+Compatibility health uses the same closed modes plus an ordered transport
+allowlist:
+
+```json
+{
+  "status": "healthy",
+  "enabledModes": ["fixture", "live"],
+  "enabledTransports": ["mail-api", "imap", "pop3"],
+  "readinessReason": "ready"
+}
+```
+
+With the process gate off, it reports fixture-only modes, no
+`enabledTransports`, and `disabled`. With the gate on but no usable transport,
+the fixed reason is `mail_transport_unavailable`. `ready` requires at least one
+transport and live mode. Unknown, duplicate, or out-of-order transport values
+and inconsistent mode/reason combinations prevent controller startup; worker
+paths and arbitrary details are never projected.
 
 This setting is not a live-test authorization. `make test-live` independently
 requires exact `KEYPOOL_ENABLE_LIVE_TESTS=1` and non-empty
@@ -314,10 +333,32 @@ JavaScript.
 The worker process gate must advertise `live` before this shape can dispatch.
 The controller then reserves the identity and leases the exact mailbox and
 optional proxy. OTP is delayed until the browser requests it through the
-attempt-local broker; the worker cannot poll mail directly. The current
-production `poold` composition supplies no live API/IMAP/POP OTP provider, so
-live production and refresh return a typed failure before browser mutation
-until that transport is added.
+attempt-local broker; the browser worker cannot poll mail directly. Production
+`poold` constructs the compatibility OTP provider only with explicit live
+enablement. It requires the immutable profile to select exactly one installed
+mail-message connector under `connectors.mail-message`, with that connector's
+schema-valid configuration under `mail.message`:
+
+| Connector | `source` | Transport configuration | Authentication |
+| --- | --- | --- | --- |
+| `mail-message-api` | `mail-api` | `api` request/response mapping and hard bounds | Optional `auth_ref`; templates may use only `{address}` and `{auth}` |
+| `mail-message-imap` | `imap` | Explicit host, port, `implicit` or `plain`, folder, timeout, message and byte limits | Required `auth_ref`; mailbox address is the login name |
+| `mail-message-pop3` | `pop3` | Explicit host, port, `implicit` or `plain`, timeout, message and byte limits | Required `auth_ref`; mailbox address is the login name |
+
+The selected connector ID must match `source`, exactly one transport object is
+allowed, and unknown fields fail before worker dispatch. API redirects are
+disabled; accepted statuses, pages, response bytes, messages, fields, and
+polling are bounded by the declarative catalog schema. `allow_insecure_http`
+must be explicit. IMAP does not infer STARTTLS, and neither IMAP nor POP3
+guesses a host, port, folder, TLS mode, or credential.
+
+Before browser dispatch, the provider captures and persists one mailbox
+snapshot bound to the job, attempt, profile revision, identity, mailbox lease,
+and OTP purpose. The broker-triggered poll receives that snapshot plus a
+bounded list of all durable prior message claims, including released resources.
+Only a deterministic `mail-message` claim and exact owner-only OTP artifact are
+accepted. Worker/process failures remain typed, and no API/IMAP/POP3 or fixture
+fallback is attempted.
 
 Live worker lifecycle results may create or update active material, retain a
 login-required session, or quarantine suspension. The controller applies the

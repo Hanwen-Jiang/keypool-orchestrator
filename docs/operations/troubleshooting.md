@@ -27,13 +27,33 @@ reported.
 `KEYPOOL_ENABLE_LIVE_TESTS` does not enable a production worker, and
 `KEYPOOL_ENABLE_LIVE_WORKERS` cannot authorize `make test-live`.
 
-## Live GitHub production stops at OTP
+## Compatibility live mail mode is not advertised
 
-The current daemon has no production live API/IMAP/POP OTP provider. A live
-produce or refresh job must fail closed at provider composition; it must not
-fall back to fixture OTP, direct mailbox access, or an early OTP fetch. Keep the
-identity reservation and mailbox lease evidence intact, then add only a
-fixture-proven compatibility transport behind the controller broker.
+Read the compatibility worker's `enabledModes`, `enabledTransports`, and
+`readinessReason` in the first `poold` status document. `disabled` means the
+exact process gate is off. `mail_transport_unavailable` means the worker found
+none of the fixed mail transports. `ready` means at least one is available, not
+that every transport is available; confirm that the profile's exact selected
+source appears in `enabledTransports`. Reinstall the compatibility dependency
+set or select a verified connector through a new immutable revision. Do not
+edit a persisted revision or switch transports during an attempt.
+
+## Live GitHub OTP fails before browser dispatch
+
+The controller snapshots the selected mailbox before starting the browser. A
+failure here usually means the immutable `connectors.mail-message` selection
+does not exactly match `mail.message.source`, the connector schema is
+incomplete, the address/auth reference cannot resolve, the mailbox lease is
+invalid, or the compatibility transport failed. Inspect the typed run category
+and sanitized diagnostic fields. Preserve the identity reservation and lease
+evidence; do not add fixture OTP, direct mailbox access, or a fallback
+transport.
+
+If the snapshot succeeds but polling fails, check provider reachability,
+mapping/remote shape, deadline, durable prior claims, and owner-only run/artifact
+permissions. A stale mapping pauses only at its worker checkpoint; a timeout or
+operator resend requirement remains manual. Reusing an already claimed message
+ID is intentionally rejected across attempts, including after resource release.
 
 ## Run is paused for worker manual action
 

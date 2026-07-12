@@ -48,6 +48,7 @@ func TestOTPProviderPreparesBeforeDispatchPollsAfterRequestAndWipesMemory(t *tes
 	var applied [][]contracts.ResourceUpdate
 	err := runWithGitHubOTPBroker(context.Background(), GitHubOTPBrokerInput{
 		Mode:         "fixture",
+		Purpose:      attemptbroker.PurposeGitHubSignup,
 		RunDirectory: runDirectory,
 		IdentityRef:  "identity-pipeline-otp",
 		Deadline:     time.Now().Add(2 * time.Second),
@@ -104,6 +105,7 @@ func TestOTPProviderFailureIsTypedAndDoesNotExposeProviderText(t *testing.T) {
 	var response attemptbroker.Response
 	err := runWithGitHubOTPBroker(context.Background(), GitHubOTPBrokerInput{
 		Mode: "fixture", RunDirectory: runDirectory, IdentityRef: "identity-pipeline-otp",
+		Purpose:  attemptbroker.PurposeGitHubSignup,
 		Deadline: time.Now().Add(2 * time.Second), Provider: provider,
 		Resolver: &otpResolver{value: []byte("123456")},
 		Random:   bytes.NewReader(bytes.Repeat([]byte{0x43}, 64)),

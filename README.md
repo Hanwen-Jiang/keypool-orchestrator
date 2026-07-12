@@ -72,7 +72,7 @@ The checked-in token is only for loopback fixture use. Before exposing the
 controller, create an owner-only random token file and set
 `KEYPOOL_API_TOKEN_FILE` in a local `.env` file. Do not commit that file.
 
-## Guarded live GitHub workers
+## Guarded live workers
 
 Worker processes are fixture-only by default. `poold` writes
 `KEYPOOL_ENABLE_LIVE_WORKERS=0` into every child environment even if its own
@@ -91,11 +91,14 @@ KEYPOOL_ENABLE_LIVE_WORKERS=1 docker compose up -d --build --force-recreate --wa
 docker compose logs poold
 ```
 
-The startup JSON reports only each worker's status and, for GitHub, the closed
-`enabledModes` and `readinessReason` fields. It never reports a Chromium path
-or arbitrary worker health details. Live readiness additionally requires the
-locked Playwright version and an executable Chromium. No other environment
-value enables it.
+The startup JSON reports only each worker's status plus closed readiness
+fields. GitHub reports `enabledModes` and `readinessReason`; compatibility also
+reports `enabledTransports`, restricted to `mail-api`, `imap`, and `pop3` in
+that order. It never reports executable paths, mail endpoints, credentials, or
+arbitrary worker health details. GitHub live readiness requires the locked
+Playwright version and an executable Chromium. Compatibility live readiness
+requires at least one implemented mail transport. No other environment value
+enables either worker.
 
 This process gate is separate from test authorization.
 `KEYPOOL_ENABLE_LIVE_TESTS=1` plus explicit disposable
@@ -106,9 +109,12 @@ authorize live tests.
 The live Node worker currently implements `github.session.produce`,
 `github.session.verify`, and `github.session.refresh`. It does not make
 `site.oauth.consume` live; that task remains fixture-only. Production `poold`
-also intentionally has no live API/IMAP/POP OTP provider yet, so live
-production/refresh fail closed at that controller resource boundary. Live
-profiles never fall back to fixture fields or direct mail access.
+composes delayed GitHub OTP through the selected immutable
+`mail-message-api`, `mail-message-imap`, or `mail-message-pop3` connector. It
+captures and commits a mailbox snapshot before browser dispatch, then polls and
+atomically claims one new message only after the browser calls the attempt
+broker. Live profiles never fall back to fixture fields, another transport, or
+direct mail access from the browser worker.
 
 Live execution requires a durable identity reservation, exact mailbox/session
 leases, transient email/password references, and an attempt-local delayed OTP
@@ -152,7 +158,9 @@ Users who keep the controller native but run workers in containers can point
 `--github-worker` and `--compatibility-worker` at
 `scripts/worker-docker-github.sh` and
 `scripts/worker-docker-compatibility.sh`. Set `KEYPOOL_RUN_ROOT` to the same
-absolute run directory mounted into those containers.
+absolute run directory mounted into those containers. Both wrappers normalize
+and forward only exact `KEYPOOL_ENABLE_LIVE_WORKERS=1`; all other values become
+`0` inside the worker container.
 
 ## Configuration workflow
 

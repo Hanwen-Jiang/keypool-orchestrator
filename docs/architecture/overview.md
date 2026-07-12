@@ -28,16 +28,17 @@ configuration, or final uploads.
 Production worker capability has a separate process gate. `poold` always
 overrides inherited child state with `KEYPOOL_ENABLE_LIVE_WORKERS=0`; only
 `--enable-live-workers` changes the child value to `1`. The all-in-one
-container entrypoint and the separate GitHub worker wrapper normalize the same
+container entrypoint and both separate worker wrappers normalize the same
 boundary and map only exact `1`. Live-test authorization uses different
 variables and cannot change this process gate.
 
-The GitHub worker snapshots readiness before protocol negotiation. `poold`
-projects only `status`, closed `enabledModes`, and a fixed
-`readinessReason`; arbitrary health details and browser paths do not cross the
-controller status boundary. The default remains fixture-capable even when a
-live dependency is unavailable, but a live-mode request is rejected before
-browser construction unless `live` was advertised.
+Each worker snapshots readiness before protocol negotiation. `poold` projects
+only `status`, closed `enabledModes`, a fixed `readinessReason`, and for the
+compatibility worker the ordered `enabledTransports` allowlist. Arbitrary
+health details, executable paths, endpoints, and dependency errors do not cross
+the controller status boundary. The default remains fixture-capable when live
+dependencies are unavailable, but a live request is rejected before mutation
+unless its mode and selected transport were advertised.
 
 ## Job flow
 
@@ -75,9 +76,17 @@ identity reservations, mailbox/session/proxy leases, secret resolution, and
 resource persistence. The worker receives exact leases and never selects from
 a global pool. Registration and refresh request delayed OTP only after the
 browser reaches the corresponding input; an attempt-local single-use broker
-then invokes the selected controller provider. `poold` does not yet compose a
-live API/IMAP/POP provider, so those operations fail closed before browser
-dispatch until that transport is implemented.
+then invokes the controller-owned compatibility provider.
+
+The provider strictly decodes `connectors.mail-message` plus
+`mail.message` from the job's immutable resolved configuration. It dispatches
+a snapshot phase to the compatibility worker and commits the resulting
+`mail-snapshot` resource before browser dispatch. After the broker request, it
+passes the snapshot and a bounded set of all durable prior message claims to a
+poll phase. The returned owner-only OTP reference is accepted only with exact
+job, attempt, profile, identity, mailbox, purpose, timestamp, resource ID, and
+artifact provenance. API, IMAP, and POP3 are explicit transports; there is no
+transport guessing or live-to-fixture fallback.
 
 Proxy policy is decided before mutation. `direct` has no proxy fields;
 `optional` receives either one complete pair or a prior direct decision; and

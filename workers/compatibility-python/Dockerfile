@@ -10,6 +10,7 @@ RUN python -m pip install --no-cache-dir --upgrade 'pip==26.1.2' \
 FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    KEYPOOL_ENABLE_LIVE_WORKERS=0 \
     KEYPOOL_APP_ROOT=/app
 RUN groupadd --gid 65532 keypool \
     && useradd --uid 65532 --gid 65532 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin keypool

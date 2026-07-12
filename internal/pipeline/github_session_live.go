@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/attemptbroker"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/identities"
@@ -159,7 +160,10 @@ func (runner *Runner) runGitHubSessionProductionLive(
 	}
 	var result contracts.JobResult
 	err = runWithGitHubOTPBroker(ctx, GitHubOTPBrokerInput{
-		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask, RunDirectory: runDirectory,
+		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask,
+		Purpose: attemptbroker.PurposeGitHubSignup,
+		JobID:   job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
+		ResolvedConfigJSON: job.ResolvedConfigJSON, RunDirectory: runDirectory,
 		IdentityRef: config.SourceIdentityRef, MailboxLease: mailboxLease,
 		AddressSecretReference: emailReference, Deadline: deadline,
 		Provider: runner.otpProvider, Resolver: runner.secretResolver,
@@ -451,7 +455,10 @@ func (runner *Runner) runGitHubSessionRefresh(
 	}
 	var result contracts.JobResult
 	err = runWithGitHubOTPBroker(ctx, GitHubOTPBrokerInput{
-		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask, RunDirectory: runDirectory,
+		Mode: githubModeLive, ProviderTask: config.OTP.ProviderTask,
+		Purpose: attemptbroker.PurposeGitHubDeviceVerification,
+		JobID:   job.ID, AttemptID: attempt.ID, ProfileRevisionID: job.ProfileRevisionID,
+		ResolvedConfigJSON: job.ResolvedConfigJSON, RunDirectory: runDirectory,
 		IdentityRef: config.SourceIdentityRef, MailboxLease: mailboxLease,
 		AddressSecretReference: emailReference, Deadline: deadline,
 		Provider: runner.otpProvider, Resolver: runner.secretResolver,

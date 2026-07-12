@@ -12,6 +12,7 @@ import (
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/attemptbroker"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
 var (
@@ -27,6 +28,12 @@ func GitHubBrokerTokenInput() string {
 type OTPPrepareInput struct {
 	Mode                   string
 	ProviderTask           string
+	Purpose                string
+	JobID                  string
+	AttemptID              string
+	ProfileRevisionID      string
+	RunDirectory           string
+	ResolvedConfigJSON     string
 	IdentityRef            string
 	MailboxLease           contracts.ResourceLease
 	AddressSecretReference secrets.Reference
@@ -59,6 +66,7 @@ type OTPProvider interface {
 type OTPProviderError struct {
 	Category   string
 	ReasonCode string
+	Checkpoint string
 }
 
 func (providerError *OTPProviderError) Error() string {
@@ -70,6 +78,11 @@ type OTPUpdateApplier func(context.Context, []contracts.ResourceUpdate) error
 type GitHubOTPBrokerInput struct {
 	Mode                   string
 	ProviderTask           string
+	Purpose                string
+	JobID                  string
+	AttemptID              string
+	ProfileRevisionID      string
+	ResolvedConfigJSON     string
 	RunDirectory           string
 	IdentityRef            string
 	MailboxLease           contracts.ResourceLease
@@ -106,13 +119,20 @@ func runWithGitHubOTPBroker(
 	}
 	prepared, err := input.Provider.Prepare(ctx, OTPPrepareInput{
 		Mode: input.Mode, ProviderTask: input.ProviderTask,
-		IdentityRef: input.IdentityRef, MailboxLease: input.MailboxLease,
+		Purpose: input.Purpose, JobID: input.JobID, AttemptID: input.AttemptID,
+		ProfileRevisionID: input.ProfileRevisionID, RunDirectory: input.RunDirectory,
+		ResolvedConfigJSON: input.ResolvedConfigJSON,
+		IdentityRef:        input.IdentityRef, MailboxLease: input.MailboxLease,
 		AddressSecretReference: input.AddressSecretReference,
 		Deadline:               input.Deadline,
 	})
 	if err != nil {
 		if contextError(ctx, err) != nil {
 			return contextError(ctx, err)
+		}
+		var providerError *OTPProviderError
+		if errors.As(err, &providerError) {
+			return otpProviderWorkflowFailure(providerError)
 		}
 		return ErrOTPProviderFailed
 	}
@@ -127,6 +147,9 @@ func runWithGitHubOTPBroker(
 		Random:       input.Random,
 		Redactor:     redactor,
 		Handler: func(handlerContext context.Context, request attemptbroker.Request) ([]byte, error) {
+			if request.Purpose != input.Purpose {
+				return nil, attemptbroker.NewFailure("invalid_config", "invalid_request")
+			}
 			claim, err := input.Provider.PollAndClaim(handlerContext, OTPPollInput{
 				IdentityRef: request.IdentityRef,
 				Purpose:     request.Purpose,
@@ -179,6 +202,11 @@ func runWithGitHubOTPBroker(
 
 func validLiveOTPPreparation(input GitHubOTPBrokerInput) bool {
 	if input.ProviderTask != "mail.otp.poll" ||
+		!validOTPPurpose(input.Purpose) ||
+		!otpIdentityPattern.MatchString(input.JobID) ||
+		!otpIdentityPattern.MatchString(input.AttemptID) ||
+		!otpIdentityPattern.MatchString(input.ProfileRevisionID) ||
+		input.ResolvedConfigJSON == "" ||
 		input.MailboxLease.ResourceType != "mailbox" ||
 		!otpIdentityPattern.MatchString(input.MailboxLease.ResourceID) ||
 		!otpIdentityPattern.MatchString(input.MailboxLease.LeaseID) ||
@@ -209,6 +237,28 @@ func brokerProviderFailure(err error) error {
 		return attemptbroker.NewFailure(providerError.Category, providerError.ReasonCode)
 	}
 	return attemptbroker.NewFailure("fatal", "provider_failed")
+}
+
+func otpProviderWorkflowFailure(providerError *OTPProviderError) error {
+	if providerError == nil {
+		return ErrOTPProviderFailed
+	}
+	failure := &workflow.TypedError{
+		Category: workflow.ErrorCategory(providerError.Category),
+		Message:  "OTP provider preparation failed", ReasonCode: providerError.ReasonCode,
+		Checkpoint: providerError.Checkpoint,
+		Cause:      ErrOTPProviderFailed,
+	}
+	if failure.Category == workflow.ErrorStaleRemoteConfig && failure.Checkpoint == "" {
+		failure.Checkpoint = "worker.mail.mapping"
+	}
+	if failure.Category == workflow.ErrorManualRequired && failure.Checkpoint == "" {
+		failure.Checkpoint = "mail.otp.resend"
+	}
+	if err := failure.Validate(); err != nil {
+		return ErrOTPProviderFailed
+	}
+	return failure
 }
 
 func contextError(ctx context.Context, err error) error {

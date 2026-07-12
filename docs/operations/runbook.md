@@ -12,7 +12,7 @@ docker compose exec poold poolctl health --url http://127.0.0.1:8080
 REST listener. `/healthz` indicates process health; `/readyz` indicates API
 readiness. A failed worker preflight prevents a ready status.
 
-## Enable guarded GitHub lifecycle workers
+## Enable guarded GitHub and mail workers
 
 Default startup explicitly forces child workers to fixture mode. For Compose,
 set exact `1` and recreate the service:
@@ -25,8 +25,11 @@ docker compose logs poold
 For a native controller, add `--enable-live-workers` to the full `poold`
 command. Do not substitute `true` or another value in Compose. The startup JSON
 must show GitHub `enabledModes` containing `live` and `readinessReason` equal to
-`ready` before submitting a live-mode job. Only these sanitized readiness
-fields are exposed; a browser executable path is intentionally omitted.
+`ready` before submitting a live-mode job. Compatibility must also show
+`enabledModes` containing `live`, `readinessReason` equal to `ready`, and the
+profile's selected source in `enabledTransports` (`mail-api`, `imap`, or
+`pop3`). Only these sanitized readiness fields are exposed; browser paths, mail
+endpoints, and dependency details are intentionally omitted.
 
 This flag enables worker capability only. It does not authorize `make
 test-live`, which still requires exact `KEYPOOL_ENABLE_LIVE_TESTS=1` plus named
@@ -36,18 +39,25 @@ Before live GitHub work, verify all controller-owned inputs:
 
 - a durable reserved identity with transient email/password references;
 - the exact active mailbox resource and an available lease;
-- `otp.providerTask=mail.otp.poll` backed by an implemented live provider;
+- `otp.providerTask=mail.otp.poll` and one exact selected
+  `mail-message-api`, `mail-message-imap`, or `mail-message-pop3` connector;
+- schema-valid `mail.message` settings whose `source` matches that connector,
+  with request-scoped address and optional/required auth references;
 - a writable owner-only attempt run directory;
 - for proxy use, one exact resource ID/secret reference pair and sufficient
   lease TTL;
 - an immutable `githubSession.mode=live` profile with no fixture-only fields.
 
 Registration and refresh use delayed OTP. The worker starts the browser first
-and calls the single-use attempt broker only when the OTP input is visible.
-Current production `poold` intentionally supplies no live API/IMAP/POP OTP
-provider, so produce/refresh fail closed before browser dispatch until that
-transport is composed. Do not work around this by injecting fixture OTP fields
-or letting the worker access a mailbox directly.
+but `poold` first dispatches and commits a compatibility-worker mailbox
+snapshot. The browser calls the single-use attempt broker only when the OTP
+input is visible; only then does the provider poll using the same immutable
+mail configuration and durable prior-claim set. The claim is committed before
+the controller resolves its owner-only OTP file for the browser callback. A
+snapshot, transport, process, mapping, claim, or artifact failure stops this
+path with its typed policy. Do not work around it by injecting fixture OTP
+fields, switching transports, or letting the browser worker access a mailbox
+directly.
 
 Proxy selection has no runtime fallback: `required` must use the leased proxy,
 `optional` is resolved to a complete proxy pair or direct mode before browser

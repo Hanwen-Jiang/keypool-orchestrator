@@ -306,6 +306,45 @@ func TestApplyReleaseMarksResourceOnce(t *testing.T) {
 	}
 }
 
+func TestMailMessageIDsReturnsBoundedPermanentClaims(t *testing.T) {
+	fixture := newResourceStoreFixture(t)
+	updates := []contracts.ResourceUpdate{
+		{
+			ResourceType: "mail-message", ResourceID: "mail-message-claim-a",
+			Action: "create", State: "claimed",
+			Data: map[string]any{"mailboxResourceId": "mailbox-a", "messageId": "message-a"},
+		},
+		{
+			ResourceType: "mail-message", ResourceID: "mail-message-claim-b",
+			Action: "create", State: "released",
+			Data: map[string]any{"mailboxResourceId": "mailbox-a", "messageId": "message-b"},
+		},
+		{
+			ResourceType: "mail-message", ResourceID: "mail-message-other",
+			Action: "create", State: "claimed",
+			Data: map[string]any{"mailboxResourceId": "mailbox-b", "messageId": "message-other"},
+		},
+	}
+	if _, err := fixture.store.Apply(context.Background(), ApplyInput{
+		JobID: fixture.job.ID, AttemptID: fixture.attempt.ID,
+		ProfileRevisionID: "profile-resource-fixture", RunDirectory: fixture.runDirectory,
+		Updates: updates,
+	}); err != nil {
+		t.Fatalf("seed mail message claims: %v", err)
+	}
+
+	messageIDs, err := fixture.store.MailMessageIDs(context.Background(), "mailbox-a", 2)
+	if err != nil {
+		t.Fatalf("list mail message IDs: %v", err)
+	}
+	if len(messageIDs) != 2 || messageIDs[0] != "message-a" || messageIDs[1] != "message-b" {
+		t.Fatalf("mail message IDs=%#v", messageIDs)
+	}
+	if _, err := fixture.store.MailMessageIDs(context.Background(), "mailbox-a", 1); err == nil {
+		t.Fatal("mail message ID query accepted a truncated claim set")
+	}
+}
+
 func TestApplyRejectsMismatchedAttemptProvenanceWithoutMutation(t *testing.T) {
 	fixture := newResourceStoreFixture(t)
 	created, err := fixture.store.Apply(context.Background(), ApplyInput{

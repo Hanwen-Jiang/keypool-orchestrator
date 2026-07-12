@@ -56,13 +56,20 @@ remain in `docs/progress.md`.
   environment override, locked dependency/browser readiness, controller-owned
   identity/mailbox/session/proxy leases, delayed OTP brokerage, and closed
   resource lifecycle updates.
+- The compatibility worker now conditionally advertises live API, IMAP, and
+  POP3 mail transports behind the same exact process gate. Production `poold`
+  owns the immutable connector selection and secret resolution, persists a
+  mailbox snapshot before browser dispatch, polls only through the attempt
+  broker, supplies bounded durable message claims, and accepts only an exact
+  provenance-bound owner-only OTP artifact. The real stdio API path is proven;
+  equivalent full stdio IMAP/POP3 vertical slices remain pending.
 - The default process and all container paths remain fixture-only. Compose and
-  the separate worker wrapper map only exact
+  both separate worker wrappers map only exact
   `KEYPOOL_ENABLE_LIVE_WORKERS=1`; live-test authorization remains independent.
-- `site.oauth.consume` remains fixture-only. Production `poold` still lacks a
-  live API/IMAP/POP OTP transport, supervised local solver, Go proxy provider
-  runtime, and Any2API sink family. Docker build/up smoke is also still an
-  external gate on this host.
+- `site.oauth.consume` remains fixture-only. Production still lacks a closed
+  challenge broker, supervised local solver, Go proxy provider runtime, and
+  Any2API sink family. Docker build/up smoke is also still an external gate on
+  this host.
 
 ## Execution Order
 

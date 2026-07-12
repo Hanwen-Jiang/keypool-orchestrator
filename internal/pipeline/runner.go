@@ -30,6 +30,7 @@ type Options struct {
 	Now                 func() time.Time
 	LeaseTTL            time.Duration
 	OTPProvider         OTPProvider
+	EnableLiveOTP       bool
 	SecretResolver      secrets.Resolver
 }
 
@@ -74,7 +75,7 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 	if leaseTTL <= 0 {
 		leaseTTL = 5 * time.Minute
 	}
-	return &Runner{
+	runner := &Runner{
 		database:            databaseHandle,
 		supervisor:          options.Supervisor,
 		compatibilityWorker: options.CompatibilityWorker,
@@ -88,7 +89,21 @@ func NewRunner(databaseHandle *sql.DB, options Options) (*Runner, error) {
 		identities:          identities.NewService(databaseHandle, identities.ServiceOptions{Now: now}),
 		otpProvider:         options.OTPProvider,
 		secretResolver:      options.SecretResolver,
-	}, nil
+	}
+	if runner.otpProvider == nil && options.EnableLiveOTP {
+		if runner.secretResolver == nil {
+			return nil, fmt.Errorf("live compatibility OTP requires secret resolution")
+		}
+		provider, err := newCompatibilityOTPProvider(compatibilityOTPProviderOptions{
+			Process: runner.compatibilityWorker, Dispatch: runner.dispatch,
+			Claims: runner.resources, Now: runner.now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		runner.otpProvider = provider
+	}
+	return runner, nil
 }
 
 func (runner *Runner) dispatch(

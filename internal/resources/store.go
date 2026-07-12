@@ -135,6 +135,56 @@ func (store *Store) Apply(ctx context.Context, input ApplyInput) ([]Resource, er
 	return resources, nil
 }
 
+func (store *Store) MailMessageIDs(
+	ctx context.Context,
+	mailboxResourceID string,
+	limit int,
+) ([]string, error) {
+	if store == nil || store.database == nil || blank(mailboxResourceID) || limit < 1 || limit > 4096 {
+		return nil, fmt.Errorf("mail message claim query is invalid")
+	}
+	rows, err := store.database.QueryContext(ctx, `
+		SELECT data_json
+		FROM resources
+		WHERE resource_type = 'mail-message'
+		  AND json_type(data_json, '$.mailboxResourceId') = 'text'
+		  AND json_extract(data_json, '$.mailboxResourceId') = ?
+		ORDER BY created_at, id
+		LIMIT ?`, mailboxResourceID, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("query mail message claims: %w", err)
+	}
+	defer rows.Close()
+	messageIDs := make([]string, 0, limit)
+	seen := make(map[string]struct{}, limit)
+	for rows.Next() {
+		if len(messageIDs) == limit {
+			return nil, fmt.Errorf("mail message claim set exceeds the configured bound")
+		}
+		var encoded string
+		if err := rows.Scan(&encoded); err != nil {
+			return nil, fmt.Errorf("scan mail message claim: %w", err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal([]byte(encoded), &data); err != nil {
+			return nil, fmt.Errorf("decode mail message claim: %w", err)
+		}
+		messageID, ok := data["messageId"].(string)
+		if !ok || blank(messageID) {
+			return nil, fmt.Errorf("mail message claim has an invalid message identity")
+		}
+		if _, duplicate := seen[messageID]; duplicate {
+			return nil, fmt.Errorf("mail message claim identity is duplicated")
+		}
+		seen[messageID] = struct{}{}
+		messageIDs = append(messageIDs, messageID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate mail message claims: %w", err)
+	}
+	return messageIDs, nil
+}
+
 func mutateResource(
 	ctx context.Context,
 	transaction database.Tx,
