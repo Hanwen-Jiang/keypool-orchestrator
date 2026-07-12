@@ -197,6 +197,44 @@ poolctl proposal managed \
 All three installation flags are required together. See
 [`docs/ai-slots.md`](docs/ai-slots.md) for the request contract and lifecycle.
 
+## Import and diagnostics
+
+Import supported legacy JSONL/NDJSON, JSON, or CSV records only after reviewing
+the exact immutable profile, installed site version, selected sink, and mapping:
+
+```bash
+poolctl legacy import \
+  --source ./legacy-keys.jsonl \
+  --profile-revision PROFILE_REVISION_ID \
+  --site-version SITE_VERSION \
+  --secret-directory ./data/imported-secrets \
+  --sink-id SINK_ID \
+  --mapping-json '{"mode":"local"}' \
+  --confirm-import
+```
+
+The command leaves source bytes unchanged, materializes key values only in
+owner-only files, and atomically commits credential rows, pending outbox
+deliveries, and source SHA-256 records. It does not call the sink. Stdout
+contains only the redacted report and queued counts; repeating the same sources
+uses the persisted hashes and credential dedupe keys.
+
+Build a sanitized diagnostic bundle for one exact persisted run attempt:
+
+```bash
+poolctl diagnostics build \
+  --run-id RUN_ID \
+  --attempt-id ATTEMPT_ID \
+  --output ./diagnostics/RUN_ID.json
+```
+
+The `0600` bundle contains config field paths, controlled event metadata, and
+hashed non-sensitive artifact paths. It does not include config values, event
+messages/payloads, attempt error JSON, artifact metadata/content, credential
+values, or the output path in stdout. See the
+[legacy migration guide](docs/migration/legacy-import.md) and
+[operations runbook](docs/operations/runbook.md) for limits and replay steps.
+
 ## Verification
 
 Default checks perform no live registrations or external mutations:

@@ -50,6 +50,19 @@ repair a sink outage. Verify the exact profile revision, selected sink
 manifest, secret references, sink health, and remote idempotency lookup before
 changing configuration.
 
+## Legacy import
+
+Stop automated acquisition for the target profile, preserve a read-only copy
+of every source, then run the confirmed command documented in
+`docs/migration/legacy-import.md`. Use an exact immutable profile revision and
+verify the requested sink is both installed and selected by that revision.
+
+Import only queues pending outbox rows; it never uploads synchronously. Review
+the redacted report and queued counts, then repeat the command and require zero
+new credentials/deliveries before restarting normal delivery. Source bytes
+must remain unchanged. Back up SQLite and the imported-secret directory
+together.
+
 ## Graceful shutdown
 
 ```bash
@@ -66,6 +79,26 @@ recovers pending deliveries.
 Controller output is structured and redacted. Worker stdout is protocol-only;
 bounded stderr is sanitized before inclusion in errors. Diagnostic bundles omit
 resolved secret values and private runtime artifacts.
+
+Build one owner-only bundle from persisted state with:
+
+```bash
+poolctl diagnostics build \
+  --run-id RUN_ID \
+  --attempt-id ATTEMPT_ID \
+  --output ./diagnostics/RUN_ID.json
+```
+
+The attempt must belong to the run. The loader reads at most 4 MiB of resolved
+config and at most 10,000 events plus 10,000 artifacts; an overflow or mismatch
+fails before creating the output. SQLite is opened in query-only mode without
+creating, migrating, or changing the database. The loader never selects event
+messages/payloads, attempt error JSON, artifact metadata, credential rows, or
+artifact contents.
+
+The resulting `0600` file contains config field paths, event sequence/stage/
+time/severity/category, and hashes of non-sensitive artifact paths. Stdout
+contains only schema version, generation time, bundle hash, and counts.
 
 ## Routine checks
 

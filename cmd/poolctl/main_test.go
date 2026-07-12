@@ -49,3 +49,35 @@ func TestRunExposesManagedProposalCommand(t *testing.T) {
 		t.Fatalf("managed proposal help missing production flags: %s", stderr.String())
 	}
 }
+
+func TestRunExposesLegacyImportCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"legacy", "import", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("legacy import help exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	for _, flag := range []string{
+		"--source",
+		"--profile-revision",
+		"--site-version",
+		"--secret-directory",
+		"--sink-id",
+		"--mapping-json",
+		"--confirm-import",
+	} {
+		if !bytes.Contains(stderr.Bytes(), []byte(flag)) {
+			t.Fatalf("legacy import help missing %s: %s", flag, stderr.String())
+		}
+	}
+}
+
+func TestRunExposesDiagnosticsBuildCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"diagnostics", "build", "--help"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("diagnostics build help exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	for _, flag := range []string{"--run-id", "--attempt-id", "--output"} {
+		if !bytes.Contains(stderr.Bytes(), []byte(flag)) {
+			t.Fatalf("diagnostics build help missing %s: %s", flag, stderr.String())
+		}
+	}
+}

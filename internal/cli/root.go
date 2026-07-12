@@ -97,6 +97,8 @@ func NewRoot(dependencies Dependencies) *cobra.Command {
 		app.newConnectorCommand(),
 		app.newSiteCommand(),
 		app.newProfileCommand(),
+		app.newLegacyCommand(),
+		app.newDiagnosticsCommand(),
 		app.newProposalCommand(),
 		app.newRunCommand(),
 	)
@@ -112,6 +114,14 @@ func (app *application) databasePath() string {
 
 func (app *application) openDatabase(ctx context.Context) (*sql.DB, error) {
 	databaseHandle, err := database.Open(ctx, app.databasePath(), database.Options{})
+	if err != nil {
+		return nil, err
+	}
+	return databaseHandle, nil
+}
+
+func (app *application) openReadOnlyDatabase(ctx context.Context) (*sql.DB, error) {
+	databaseHandle, err := database.OpenReadOnly(ctx, app.databasePath(), database.Options{})
 	if err != nil {
 		return nil, err
 	}

@@ -135,6 +135,8 @@
 - [x] Fresh production-sink verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages pass, all three Worker Protocol contracts pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans both report `findings=0`.
 - [x] Production Managed-AI composition gate: MCP tools and the CLI share one exported verification state transition; `poolctl proposal managed` composes exact-revision LLM resolution, `BuildManagedRequest`, one provider completion, `ParseProposalDraft`, registry creation, four ordered offline checks, canonical diff, and optional approved installation. Integration tests prove all four protocols are profile-reachable, default-pointer changes do not affect selection, construction resolves zero secrets, incomplete installation intent reaches zero LLM/registry calls, completion/request binding failures create no proposal, failed checks remain draft, credentialed 307 reaches zero redirect-target calls, and CLI output/SQLite/workspace exclude the resolved secret.
 - [x] Fresh production Managed-AI verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass. Node reports 13/13, Python 46/46, all Go race packages including `internal/managedai` pass, all three Worker Protocol contracts pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans both report `findings=0`.
+- [x] Operational import/diagnostics gate: `poolctl legacy import` checks explicit confirmation before I/O, validates one exact profile revision, selected installed sink/site version, preserves source bytes, materializes only owner-only secret files, and commits credentials, pending deliveries, and source hashes in one transaction. `poolctl diagnostics build` binds one run/attempt, applies hard config/event/artifact limits, selects no event message/payload, attempt error, artifact metadata/content, or credential columns, and writes only a `0600` sanitized bundle plus safe stdout summary.
+- [x] Fresh operational import/diagnostics verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, and `make release-scan` pass on the final candidate. Node reports 13/13, Python 46/46, every Go race package and all three Worker Protocol contracts pass, Go/Node/Python audits report no known vulnerabilities, and working-tree plus Git-history scans report `findings=0`. An earlier non-race all-package run observed one existing jobs concurrency `SQLITE_BUSY`; its focused test passed 100 consecutive runs and subsequent full runs passed.
 
 ## Completion Audit Gaps
 
@@ -144,7 +146,7 @@
 - [x] Confirmed profile trigger policies install persistent schedules, including independent GitHub-session stock policy.
 - [x] Production `poold` resolves configured local, Sub2API, and custom sinks from each delivery's immutable profile revision and installed manifest.
 - [x] Managed-AI has a production `poolctl proposal managed` entrypoint that composes exact-revision LLM configuration with the shared MCP verification/registry lifecycle; Prompt-Pack mode remains reachable through `poolmcp`.
-- [ ] Legacy import and diagnostic bundle builders need user-facing operations.
+- [x] Confirmed legacy import and bounded database-backed diagnostic bundle builders are available through `poolctl`, with redacted reports/summaries and no synchronous sink mutation.
 - [ ] Non-fixture worker modes need concrete Playwright and compatibility transport composition behind explicit live-resource gates; both manifests currently advertise fixture mode only.
 - [ ] Docker Compose build/up/smoke and the publication decisions remain external gates.
 
@@ -197,7 +199,7 @@
 - [x] Both acquisition protocols deliver through the same fake sink/outbox.
 - [x] Multiple fake Sub2API instances receive distinct mappings from one profile.
 - [x] Upload retry remains independent from acquisition retry.
-- [x] Legacy imports are repeatable, deduplicated, read-only, and redacted.
+- [x] Legacy imports are repeatable, deduplicated, read-only, redacted, and user-reachable through a confirmed command that atomically queues the normal outbox.
 - [x] Manual, random-window, dynamic API, and pool-demand triggers persist decisions and deduplicate through one job-creation boundary.
 - [x] Fixture-backed mail-register and gh-session vertical slices prove leases, resource persistence, restart resume, worker events, normalized delivery, and outbox retry.
 
@@ -226,4 +228,4 @@
 
 ## Exact Next Task
 
-Expose the existing legacy importer and sanitized diagnostic bundle builders through explicit user-facing operations with bounded input/output, redacted reports, and no mutation of source artifacts. Non-fixture worker modes, Docker runtime smoke, license, and publication decisions remain explicit outstanding work.
+Implement explicitly enabled non-fixture worker modes behind the existing Worker Protocol and live-resource gates. Start with the Node Playwright adapter for GitHub identity reservation, registration/OTP, session serialization/verification, refresh, and quarantine without sink ownership; preserve fixture mode and add characterization-backed tests before composing compatibility API/IMAP/POP/site transports. Docker runtime smoke, license, and publication decisions remain explicit outstanding work.

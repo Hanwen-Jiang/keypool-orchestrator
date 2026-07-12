@@ -60,6 +60,100 @@ func TestEnqueueCredentialAndDeliveriesIsAtomicAndIdempotent(t *testing.T) {
 	})
 }
 
+func TestOutboxEnqueueBatchCommitsCallbackAndRollsBackTogether(t *testing.T) {
+	batchFixture := func(t *testing.T) (*Outbox, *sql.DB, []EnqueueBatchInput) {
+		t.Helper()
+		outbox, databaseHandle, _ := openOutboxTest(t)
+		now := outboxTestTime.Format(time.RFC3339Nano)
+		mustOutboxExec(t, databaseHandle, `
+			INSERT INTO profile_revisions
+				(id, profile_name, schema_version, config_json, content_sha256, created_at)
+			VALUES ('profile-import-batch', 'import-batch', 'v1', '{}', ?, ?)`,
+			strings.Repeat("d", 64), now,
+		)
+		primary := fixtureCredential()
+		primary.ID = "credential-batch-primary"
+		primary.DedupeKey = strings.Repeat("1", 64)
+		secondary := fixtureCredential()
+		secondary.ID = "credential-batch-secondary"
+		secondary.DedupeKey = strings.Repeat("2", 64)
+		secondary.SecretRef = "env://EXAMPLE_SECONDARY_UPSTREAM_KEY"
+		primaryDelivery := fixtureDeliveries()[0]
+		primaryDelivery.ID = "delivery-batch-primary"
+		primaryDelivery.IdempotencyKey = strings.Repeat("3", 64)
+		secondaryDelivery := fixtureDeliveries()[1]
+		secondaryDelivery.ID = "delivery-batch-secondary"
+		secondaryDelivery.IdempotencyKey = strings.Repeat("4", 64)
+		return outbox, databaseHandle, []EnqueueBatchInput{
+			{Credential: primary, Deliveries: []DeliveryInput{primaryDelivery}},
+			{Credential: secondary, Deliveries: []DeliveryInput{secondaryDelivery}},
+		}
+	}
+
+	t.Run("commit", func(t *testing.T) {
+		outbox, databaseHandle, batch := batchFixture(t)
+		credentials, deliveries, err := outbox.EnqueueBatchWith(
+			context.Background(), batch,
+			func(transaction database.Tx) error {
+				for _, fingerprint := range []string{strings.Repeat("5", 64), strings.Repeat("6", 64)} {
+					if _, err := transaction.ExecContext(context.Background(), `
+						INSERT INTO legacy_import_records(source_sha256, profile_revision_id, processed_at)
+						VALUES (?, 'profile-import-batch', ?)`,
+						fingerprint, outboxTestTime.Format(time.RFC3339Nano),
+					); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		)
+		if err != nil || len(credentials) != 2 || len(deliveries) != 2 ||
+			len(deliveries[0]) != 1 || len(deliveries[1]) != 1 {
+			t.Fatalf("batch enqueue credentials=%#v deliveries=%#v error=%v", credentials, deliveries, err)
+		}
+		assertTableCount(t, databaseHandle, "credentials", 2)
+		assertTableCount(t, databaseHandle, "sink_deliveries", 2)
+		assertTableCount(t, databaseHandle, "legacy_import_records", 2)
+	})
+
+	t.Run("callback rollback", func(t *testing.T) {
+		outbox, databaseHandle, batch := batchFixture(t)
+		callbackErr := errors.New("fixture source ledger failure")
+		if _, _, err := outbox.EnqueueBatchWith(
+			context.Background(), batch,
+			func(database.Tx) error { return callbackErr },
+		); !errors.Is(err, callbackErr) {
+			t.Fatalf("batch callback error=%v want %v", err, callbackErr)
+		}
+		assertTableCount(t, databaseHandle, "credentials", 0)
+		assertTableCount(t, databaseHandle, "sink_deliveries", 0)
+		assertTableCount(t, databaseHandle, "legacy_import_records", 0)
+	})
+}
+
+func TestEnqueueAcceptsProfileOnlyProvenance(t *testing.T) {
+	outbox, databaseHandle, _ := openOutboxTest(t)
+	credential := fixtureCredential()
+	credential.ProfileRevisionID = "profile-import-source"
+	mustOutboxExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES (?, 'import-source', 'v1', '{}', ?, ?)`,
+		credential.ProfileRevisionID,
+		strings.Repeat("7", 64),
+		outboxTestTime.Format(time.RFC3339Nano),
+	)
+
+	stored, _, err := outbox.Enqueue(context.Background(), credential, fixtureDeliveries()[:1])
+	if err != nil {
+		t.Fatalf("enqueue profile-only provenance: %v", err)
+	}
+	if stored.ProfileRevisionID != credential.ProfileRevisionID ||
+		stored.SourceJobID != "" || stored.SourceAttemptID != "" {
+		t.Fatalf("stored profile-only provenance=%#v", stored)
+	}
+}
+
 func TestDeliveryRetrySurvivesOutboxRestartWithoutChangingCredential(t *testing.T) {
 	outbox, databaseHandle, clock := openOutboxTest(t)
 	credential, deliveries, err := outbox.Enqueue(context.Background(), fixtureCredential(), fixtureDeliveries()[:1])

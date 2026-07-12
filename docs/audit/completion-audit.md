@@ -34,8 +34,8 @@ that `poolctl`, `poold`, or `poolmcp` composes that package for a new user.
 | Multiple local/Sub2API/custom sinks in the production daemon | `poold` composes the database/profile resolver; four-route local/two-panel/custom outbox tests, request-scoped secrets, redirect refusal, and restart retry pass | Closed; Docker runtime smoke remains an environmental gate |
 | Managed-AI works when configured | `poolctl proposal managed` loads the exact profile revision, validates the installed LLM manifest, preserves the shared request/parser boundary, runs the registry's four offline checks, and optionally installs with a confirmed approval ID | Closed after the audited commit; Docker runtime smoke remains an environmental gate |
 | Extracted Node Playwright acquisition and Python compatibility execution | Narrow source behavior is hash-characterized; worker modules expose fixture-backed boundaries | Both worker manifests advertise only `modes: ["fixture"]`; the Node worker has no concrete Playwright browser adapter, and the compatibility stdio tasks do not compose live API/IMAP/POP/site transports |
-| Legacy migration available to a new user | Read-only importer package tests pass | No CLI command invokes the importer or writes its redacted migration report |
-| Sanitized diagnostics available operationally | Diagnostic builder tests pass | No CLI/API operation invokes the builder for a run |
+| Legacy migration available to a new user | `poolctl legacy import` requires explicit confirmation, validates an exact profile/site/sink, and atomically queues credentials/deliveries with source hashes | Closed after the audited commit; non-fixture worker and Docker runtime gates remain separate |
+| Sanitized diagnostics available operationally | `poolctl diagnostics build` projects one exact run/attempt through bounded SQLite queries into an owner-only bundle and safe stdout summary | Closed after the audited commit; Docker runtime smoke remains an environmental gate |
 
 ## External Gates
 

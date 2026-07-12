@@ -29,6 +29,18 @@ type Outbox struct {
 	maxAttempts int
 }
 
+type EnqueueBatchInput struct {
+	Credential CredentialRecord
+	Deliveries []DeliveryInput
+}
+
+type preparedEnqueueBatchInput struct {
+	credential  CredentialRecord
+	deliveries  []DeliveryInput
+	payloadJSON string
+	mappingJSON []string
+}
+
 func NewOutbox(databaseHandle *sql.DB, options OutboxOptions) *Outbox {
 	now := options.Now
 	if now == nil {
@@ -55,107 +67,178 @@ func (outbox *Outbox) Enqueue(
 	credential CredentialRecord,
 	inputs []DeliveryInput,
 ) (CredentialRecord, []Delivery, error) {
-	payloadJSON, err := validateCredential(credential)
+	credentials, deliveries, err := outbox.EnqueueBatchWith(ctx, []EnqueueBatchInput{{
+		Credential: credential,
+		Deliveries: inputs,
+	}}, nil)
 	if err != nil {
 		return CredentialRecord{}, nil, err
 	}
-	if len(inputs) == 0 {
-		return CredentialRecord{}, nil, fmt.Errorf("at least one sink delivery is required")
+	return credentials[0], deliveries[0], nil
+}
+
+func (outbox *Outbox) EnqueueBatchWith(
+	ctx context.Context,
+	inputs []EnqueueBatchInput,
+	operation func(database.Tx) error,
+) ([]CredentialRecord, [][]Delivery, error) {
+	if outbox == nil || outbox.database == nil {
+		return nil, nil, fmt.Errorf("outbox database is required")
 	}
-	mappingJSON := make([]string, len(inputs))
+	if len(inputs) == 0 && operation == nil {
+		return nil, nil, fmt.Errorf("outbox batch requires inputs or a transaction operation")
+	}
+	prepared := make([]preparedEnqueueBatchInput, len(inputs))
+	credentialKeys := make(map[string]struct{}, len(inputs))
+	deliveryKeys := make(map[string]struct{})
 	for index, input := range inputs {
-		mappingJSON[index], err = validateDeliveryInput(input)
+		payloadJSON, err := validateCredential(input.Credential)
 		if err != nil {
-			return CredentialRecord{}, nil, fmt.Errorf("validate delivery %d: %w", index, err)
+			return nil, nil, fmt.Errorf("validate batch credential %d: %w", index, err)
+		}
+		if len(input.Deliveries) == 0 {
+			return nil, nil, fmt.Errorf("batch credential %d requires at least one sink delivery", index)
+		}
+		if _, duplicate := credentialKeys[input.Credential.DedupeKey]; duplicate {
+			return nil, nil, fmt.Errorf("outbox batch contains duplicate credential dedupe key")
+		}
+		credentialKeys[input.Credential.DedupeKey] = struct{}{}
+		mappingJSON := make([]string, len(input.Deliveries))
+		for deliveryIndex, delivery := range input.Deliveries {
+			mappingJSON[deliveryIndex], err = validateDeliveryInput(delivery)
+			if err != nil {
+				return nil, nil, fmt.Errorf(
+					"validate batch credential %d delivery %d: %w", index, deliveryIndex, err,
+				)
+			}
+			if _, duplicate := deliveryKeys[delivery.IdempotencyKey]; duplicate {
+				return nil, nil, fmt.Errorf("outbox batch contains duplicate delivery idempotency key")
+			}
+			deliveryKeys[delivery.IdempotencyKey] = struct{}{}
+		}
+		prepared[index] = preparedEnqueueBatchInput{
+			credential: input.Credential, deliveries: append([]DeliveryInput(nil), input.Deliveries...),
+			payloadJSON: payloadJSON, mappingJSON: mappingJSON,
 		}
 	}
 	now := outbox.now().UTC().Format(time.RFC3339Nano)
-	credential.CreatedAt = now
-	var stored CredentialRecord
-	deliveries := make([]Delivery, 0, len(inputs))
-	err = database.WithTx(ctx, outbox.database, func(transaction database.Tx) error {
-		if _, err := transaction.ExecContext(ctx, `
-			INSERT INTO credentials
-				(id, dedupe_key, site_id, protocol, platform, api_base_url, secret_ref,
-				 payload_json, source_identity_ref, source_job_id, source_attempt_id,
-				 profile_revision_id, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(dedupe_key) DO NOTHING`,
-			credential.ID,
-			credential.DedupeKey,
-			credential.SiteID,
-			credential.Protocol,
-			credential.Platform,
-			credential.APIBaseURL,
-			credential.SecretRef,
-			payloadJSON,
-			credential.SourceIdentityRef,
-			nullableString(credential.SourceJobID),
-			nullableString(credential.SourceAttemptID),
-			nullableString(credential.ProfileRevisionID),
-			credential.CreatedAt,
-		); err != nil {
-			return fmt.Errorf("insert credential outbox record: %w", err)
-		}
-		stored, err = loadCredentialByDedupeKey(ctx, transaction, credential.DedupeKey)
-		if err != nil {
-			return err
-		}
-		storedPayloadJSON, err := canonicalObject(stored.Payload)
-		if err != nil {
-			return err
-		}
-		if stored.ID != credential.ID ||
-			stored.SiteID != credential.SiteID ||
-			stored.Protocol != credential.Protocol ||
-			stored.Platform != credential.Platform ||
-			stored.APIBaseURL != credential.APIBaseURL ||
-			stored.SecretRef != credential.SecretRef ||
-			stored.SourceIdentityRef != credential.SourceIdentityRef ||
-			stored.SourceJobID != credential.SourceJobID ||
-			stored.SourceAttemptID != credential.SourceAttemptID ||
-			stored.ProfileRevisionID != credential.ProfileRevisionID ||
-			storedPayloadJSON != payloadJSON {
-			return fmt.Errorf("%w for credential key %s", ErrOutboxIdempotencyConflict, credential.DedupeKey)
-		}
-
-		for index, input := range inputs {
-			if _, err := transaction.ExecContext(ctx, `
-				INSERT INTO sink_deliveries
-					(id, credential_id, sink_id, mapping_json, idempotency_key, state,
-					 attempt_count, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)
-				ON CONFLICT(idempotency_key) DO NOTHING`,
-				input.ID,
-				stored.ID,
-				input.SinkID,
-				mappingJSON[index],
-				input.IdempotencyKey,
-				now,
-				now,
-			); err != nil {
-				return fmt.Errorf("insert sink delivery %d: %w", index, err)
-			}
-			delivery, err := loadDeliveryByIdempotencyKey(ctx, transaction, input.IdempotencyKey)
+	credentials := make([]CredentialRecord, 0, len(prepared))
+	deliveryBatches := make([][]Delivery, 0, len(prepared))
+	err := database.WithTx(ctx, outbox.database, func(transaction database.Tx) error {
+		for _, input := range prepared {
+			input.credential.CreatedAt = now
+			stored, deliveries, err := enqueuePrepared(
+				ctx, transaction, input.credential, input.deliveries,
+				input.payloadJSON, input.mappingJSON, now,
+			)
 			if err != nil {
 				return err
 			}
-			storedMappingJSON, err := canonicalObject(delivery.Mapping)
-			if err != nil {
-				return err
-			}
-			if delivery.ID != input.ID ||
-				delivery.CredentialID != stored.ID ||
-				delivery.SinkID != input.SinkID ||
-				storedMappingJSON != mappingJSON[index] {
-				return fmt.Errorf("%w for delivery key %s", ErrOutboxIdempotencyConflict, input.IdempotencyKey)
-			}
-			deliveries = append(deliveries, delivery)
+			credentials = append(credentials, stored)
+			deliveryBatches = append(deliveryBatches, deliveries)
+		}
+		if operation != nil {
+			return operation(transaction)
 		}
 		return nil
 	})
 	if err != nil {
+		return nil, nil, err
+	}
+	return credentials, deliveryBatches, nil
+}
+
+func enqueuePrepared(
+	ctx context.Context,
+	transaction database.Tx,
+	credential CredentialRecord,
+	inputs []DeliveryInput,
+	payloadJSON string,
+	mappingJSON []string,
+	now string,
+) (CredentialRecord, []Delivery, error) {
+	if _, err := transaction.ExecContext(ctx, `
+		INSERT INTO credentials
+			(id, dedupe_key, site_id, protocol, platform, api_base_url, secret_ref,
+			 payload_json, source_identity_ref, source_job_id, source_attempt_id,
+			 profile_revision_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(dedupe_key) DO NOTHING`,
+		credential.ID,
+		credential.DedupeKey,
+		credential.SiteID,
+		credential.Protocol,
+		credential.Platform,
+		credential.APIBaseURL,
+		credential.SecretRef,
+		payloadJSON,
+		credential.SourceIdentityRef,
+		nullableString(credential.SourceJobID),
+		nullableString(credential.SourceAttemptID),
+		nullableString(credential.ProfileRevisionID),
+		credential.CreatedAt,
+	); err != nil {
+		return CredentialRecord{}, nil, fmt.Errorf("insert credential outbox record: %w", err)
+	}
+	stored, err := loadCredentialByDedupeKey(ctx, transaction, credential.DedupeKey)
+	if err != nil {
 		return CredentialRecord{}, nil, err
+	}
+	storedPayloadJSON, err := canonicalObject(stored.Payload)
+	if err != nil {
+		return CredentialRecord{}, nil, err
+	}
+	if stored.ID != credential.ID ||
+		stored.SiteID != credential.SiteID ||
+		stored.Protocol != credential.Protocol ||
+		stored.Platform != credential.Platform ||
+		stored.APIBaseURL != credential.APIBaseURL ||
+		stored.SecretRef != credential.SecretRef ||
+		stored.SourceIdentityRef != credential.SourceIdentityRef ||
+		stored.SourceJobID != credential.SourceJobID ||
+		stored.SourceAttemptID != credential.SourceAttemptID ||
+		stored.ProfileRevisionID != credential.ProfileRevisionID ||
+		storedPayloadJSON != payloadJSON {
+		return CredentialRecord{}, nil, fmt.Errorf(
+			"%w for credential key %s", ErrOutboxIdempotencyConflict, credential.DedupeKey,
+		)
+	}
+
+	deliveries := make([]Delivery, 0, len(inputs))
+	for index, input := range inputs {
+		if _, err := transaction.ExecContext(ctx, `
+			INSERT INTO sink_deliveries
+				(id, credential_id, sink_id, mapping_json, idempotency_key, state,
+				 attempt_count, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+			ON CONFLICT(idempotency_key) DO NOTHING`,
+			input.ID,
+			stored.ID,
+			input.SinkID,
+			mappingJSON[index],
+			input.IdempotencyKey,
+			now,
+			now,
+		); err != nil {
+			return CredentialRecord{}, nil, fmt.Errorf("insert sink delivery %d: %w", index, err)
+		}
+		delivery, err := loadDeliveryByIdempotencyKey(ctx, transaction, input.IdempotencyKey)
+		if err != nil {
+			return CredentialRecord{}, nil, err
+		}
+		storedMappingJSON, err := canonicalObject(delivery.Mapping)
+		if err != nil {
+			return CredentialRecord{}, nil, err
+		}
+		if delivery.ID != input.ID ||
+			delivery.CredentialID != stored.ID ||
+			delivery.SinkID != input.SinkID ||
+			storedMappingJSON != mappingJSON[index] {
+			return CredentialRecord{}, nil, fmt.Errorf(
+				"%w for delivery key %s", ErrOutboxIdempotencyConflict, input.IdempotencyKey,
+			)
+		}
+		deliveries = append(deliveries, delivery)
 	}
 	return stored, deliveries, nil
 }
@@ -411,14 +494,11 @@ func validateCredential(credential CredentialRecord) (string, error) {
 	if _, err := secrets.ParseReference(credential.SecretRef); err != nil {
 		return "", fmt.Errorf("credential secret must use a supported reference")
 	}
-	provenanceFields := 0
-	for _, value := range []string{credential.SourceJobID, credential.SourceAttemptID, credential.ProfileRevisionID} {
-		if value != "" {
-			provenanceFields++
-		}
+	if (credential.SourceJobID == "") != (credential.SourceAttemptID == "") {
+		return "", fmt.Errorf("credential job and attempt provenance must be supplied together")
 	}
-	if provenanceFields != 0 && provenanceFields != 3 {
-		return "", fmt.Errorf("credential job, attempt, and profile provenance must be supplied together")
+	if credential.SourceJobID != "" && credential.ProfileRevisionID == "" {
+		return "", fmt.Errorf("credential profile provenance is required with job and attempt provenance")
 	}
 	payload := credential.Payload
 	if payload == nil {
