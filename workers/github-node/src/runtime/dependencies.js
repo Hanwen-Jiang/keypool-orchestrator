@@ -1,6 +1,8 @@
 'use strict';
 
 const { AdapterError } = require('../github/errors');
+const { BROKER_TOKEN_INPUT, pollOTP } = require('../broker/client');
+const { registerWithPlaywright } = require('../github/playwright-register');
 
 const LIVE_TASKS = new Set([
   'github.session.produce',
@@ -17,10 +19,30 @@ const FIXTURE_ONLY_FIELDS = new Set([
 ]);
 
 const DEFAULT_LIVE_FACTORIES = Object.freeze({
-  'github.session.produce': () => ({ registerBrowser: unavailableLiveAdapter }),
+  'github.session.produce': liveProduceDependencies,
   'github.session.verify': () => ({ verifyBrowser: unavailableLiveAdapter }),
   'github.session.refresh': () => ({ refreshBrowser: unavailableLiveAdapter }),
 });
+
+function liveProduceDependencies({ request, readiness, registerSecret }) {
+  return {
+    registerBrowser: (input) => registerWithPlaywright({
+      ...input,
+      executablePath: readiness.chromiumExecutable,
+      leases: request.leases,
+      transientSecrets: request.transientSecrets,
+    }),
+    retrieveOTP: ({ identityRef, deadline, signal, purpose }) => pollOTP({
+      runDirectory: request.runDirectory,
+      capabilityToken: request.transientSecrets[BROKER_TOKEN_INPUT],
+      identityRef,
+      purpose,
+      deadline,
+      signal,
+      registerSecret,
+    }),
+  };
+}
 
 function validateRequestMode(request, workerManifest) {
   const mode = request.config.mode;

@@ -1,6 +1,6 @@
 'use strict';
 
-async function retrieveOTP(request, dependencies = {}) {
+async function retrieveOTP(request, dependencies = {}, purpose = 'github-signup') {
   const options = request.config && request.config.otp;
   if (!options) return '';
   if (typeof options.providerTask !== 'string' || !options.providerTask) {
@@ -12,6 +12,7 @@ async function retrieveOTP(request, dependencies = {}) {
       identityRef: request.config.identity.identityRef,
       deadline: request.deadline,
       signal: dependencies.signal,
+      purpose,
     });
     if (typeof value !== 'string' || !value) throw new Error('OTP provider returned no code');
     return value;

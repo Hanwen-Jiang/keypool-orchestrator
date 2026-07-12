@@ -125,6 +125,8 @@ test('github.session.produce passes OTP, proxy, browser, deadline, and run direc
     },
     registerBrowser: async (input) => {
       browserInput = input;
+      const otp = await input.requestOTP('github-signup');
+      assert.equal(otp, 'EXAMPLE_BOUNDARY_OTP');
       return {
         browserState: fixtures.registration.active.browserState,
         proxyAffinityRef: 'proxy-fixture',
@@ -134,7 +136,7 @@ test('github.session.produce passes OTP, proxy, browser, deadline, and run direc
 
   assert.equal(result.status, 'succeeded');
   assert.equal(browserInput.identity.email, 'fixture.boundary@example.invalid');
-  assert.equal(browserInput.otp, 'EXAMPLE_BOUNDARY_OTP');
+  assert.equal(typeof browserInput.requestOTP, 'function');
   assert.equal(browserInput.proxyLease.leaseId, proxy.leaseId);
   assert.deepEqual(browserInput.browser, { headless: true, locale: 'en-US' });
   assert.equal(browserInput.deadline, request.deadline);

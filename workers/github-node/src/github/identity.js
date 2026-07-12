@@ -1,6 +1,7 @@
 'use strict';
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const USERNAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 
 class DuplicateEmailError extends Error {
   constructor() {
@@ -22,10 +23,18 @@ function resolveIdentity(request) {
   if (typeof email !== 'string' || !email || typeof password !== 'string' || !password) {
     throw new Error('identity transient inputs are required');
   }
+  const username = String(request.config.username || identity.username || '');
+  if (
+    request.config.mode === 'live'
+    && (!USERNAME_PATTERN.test(username) || username.includes('--'))
+  ) {
+    throw new Error('GitHub username is invalid');
+  }
   return {
     identityRef: identity.identityRef,
     email,
     password,
+    username,
   };
 }
 

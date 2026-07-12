@@ -4,27 +4,36 @@ const { DuplicateEmailError, registrationOutcome, resolveIdentity } = require('.
 const { retrieveOTP } = require('./otp');
 const { writeStorageStateArtifact } = require('./serialize');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
-const { adapterFailure, isAdapterError } = require('./errors');
+const { adapterFailure, isAdapterError, isCancellationError } = require('./errors');
 
 async function produceSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
   let identity;
   try {
     identity = resolveIdentity(request);
-    const otp = request.config.otp ? await retrieveOTP(request, dependencies) : '';
+    const requestOTP = (purpose = 'github-signup') => retrieveOTP(
+      request,
+      dependencies,
+      purpose,
+    );
     const registerBrowser = dependencies.registerBrowser || fixtureRegistration;
     const registered = await registerBrowser({
       identity,
-      otp,
+      requestOTP,
       proxyLease: proxyLease(request.leases),
       browser: { ...(request.config.browser || {}) },
       deadline: request.deadline,
       runDirectory: request.runDirectory,
       fixture: request.config.fixture,
       signal: dependencies.signal,
+      sessionResourceId: request.config.sessionResourceId,
     });
     if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
-    const sessionID = String(request.config.sessionId || '');
+    const sessionID = String(
+      request.config.mode === 'live'
+        ? request.config.sessionResourceId || ''
+        : request.config.sessionId || '',
+    );
     const { artifactRef } = writeStorageStateArtifact(request.runDirectory, sessionID, registered.browserState);
     const producedAt = timestamp(dependencies);
     return succeeded(request, {
@@ -56,6 +65,7 @@ async function produceSession(request, dependencies = {}) {
         field: 'identityRef',
       });
     }
+    if (isCancellationError(error)) return cancelled(request);
     if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'invalid_config', 'GitHub session production input was rejected', {
       field: identity ? 'registration' : 'identityRef',
@@ -63,8 +73,9 @@ async function produceSession(request, dependencies = {}) {
   }
 }
 
-async function fixtureRegistration({ fixture }) {
+async function fixtureRegistration({ fixture, requestOTP }) {
   const outcome = registrationOutcome(fixture);
+  if (outcome.otpRequired && typeof requestOTP === 'function') await requestOTP('github-signup');
   return {
     browserState: outcome.browserState,
     proxyAffinityRef: outcome.proxyAffinityRef || '',

@@ -9,6 +9,7 @@ const { AdapterCancelledError, AdapterError } = require('../github/errors');
 const BROKER_MAX_FRAME_BYTES = 16 * 1024;
 const BROKER_MAX_WAIT_MS = 2 * 60 * 1000;
 const BROKER_SOCKET_RELATIVE = 'broker/capability.sock';
+const BROKER_TOKEN_INPUT = ['github', 'broker', 'token'].join('.');
 const PURPOSES = new Set(['github-signup', 'github-device-verification']);
 
 const PROVIDER_FAILURES = Object.freeze({
@@ -257,4 +258,9 @@ function cancelledError() {
   return new AdapterCancelledError();
 }
 
-module.exports = { BROKER_MAX_FRAME_BYTES, BROKER_SOCKET_RELATIVE, pollOTP };
+module.exports = {
+  BROKER_MAX_FRAME_BYTES,
+  BROKER_SOCKET_RELATIVE,
+  BROKER_TOKEN_INPUT,
+  pollOTP,
+};

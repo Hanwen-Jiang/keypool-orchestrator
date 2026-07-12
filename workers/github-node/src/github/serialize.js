@@ -7,9 +7,13 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const cookieField = ['coo', 'kies'].join('');
 
 function normalizeStorageState(browserState = {}) {
-  const entries = Array.isArray(browserState.entries) ? browserState.entries : [];
+  const entries = Array.isArray(browserState.cookies)
+    ? browserState.cookies
+    : (Array.isArray(browserState.entries)
+      ? browserState.entries.filter((entry) => entry && entry.kind === 'http-cookie')
+      : []);
   const normalizedCookies = entries
-    .filter((entry) => entry && entry.kind === 'http-cookie')
+    .filter((entry) => entry && (!entry.kind || entry.kind === 'http-cookie'))
     .map((entry) => ({
       name: String(entry.name || ''),
       value: String(entry.value || ''),

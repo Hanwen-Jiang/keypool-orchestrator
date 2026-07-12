@@ -29,6 +29,20 @@ test('GitHub login URL classification preserves verification boundaries', () => 
   assert.equal(isGithubLoggedInUrl('https://example.invalid/dashboard'), false);
 });
 
+test('GitHub registration requests OTP only after submitted signup exposes launch code input', () => {
+  const { registerGithubAccount } = loadSourceModule('index.js', { blockSourceEnv: true });
+  const implementation = Function.prototype.toString.call(registerGithubAccount);
+  const submit = implementation.indexOf('submitCreateAccountTwiceIfNeeded(page)');
+  const launchCodeVisible = implementation.indexOf("waitForSelector('#launch-code-0'");
+  const otpPoll = implementation.indexOf('otp = await pollOTP(identity.email');
+
+  assert.notEqual(submit, -1);
+  assert.notEqual(launchCodeVisible, -1);
+  assert.notEqual(otpPoll, -1);
+  assert.equal(submit < launchCodeVisible, true);
+  assert.equal(launchCodeVisible < otpPoll, true);
+});
+
 test('session artifacts normalize storageState without reading source data files', () => {
   const { normalizeSessionRecord } = loadSourceModule('lib/github-session-rescreener.js');
   const cookieField = ['coo', 'kies'].join('');
