@@ -3,6 +3,7 @@
 const { writeStorageStateArtifact } = require('./serialize');
 const { matchingSessionLease } = require('./verify');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
+const { adapterFailure, isAdapterError } = require('./errors');
 
 async function refreshSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -22,7 +23,8 @@ async function refreshSession(request, dependencies = {}) {
       runDirectory: request.runDirectory,
       signal: dependencies.signal,
     });
-  } catch (_) {
+  } catch (error) {
+    if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'transient_network', 'GitHub session refresh failed', {}, {
       recommended: true,
       category: 'transient_network',

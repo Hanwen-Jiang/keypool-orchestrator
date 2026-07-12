@@ -277,6 +277,31 @@ test('supported live execution resolves only its task dependency factory', async
   assert.equal(server.messages[2].params.status, 'succeeded');
 });
 
+test('worker converts unexpected handler text to a fixed fatal result', async () => {
+  const marker = 'SENSITIVE_HANDLER_EXCEPTION_/private/path';
+  const server = unitServer({
+    readiness: {
+      liveReady: false,
+      reason: 'disabled',
+      enabledModes: ['fixture'],
+      chromiumExecutable: '',
+    },
+    handlers: new Map([['github.session.produce', async () => {
+      throw new Error(marker);
+    }]]),
+  });
+
+  await server.handle({
+    jsonrpc: '2.0', id: 1, method: 'execute', params: workerRequest('fixture'),
+  });
+  await Promise.all([...server.tasks]);
+
+  const result = server.messages[2].params;
+  assert.equal(result.error.category, 'fatal');
+  assert.equal(result.error.message, 'worker task failed unexpectedly');
+  assert.equal(JSON.stringify(result).includes(marker), false);
+});
+
 function unitServer(options) {
   const server = new WorkerServer(new PassThrough(), new PassThrough(), new PassThrough(), options);
   server.initialized = true;

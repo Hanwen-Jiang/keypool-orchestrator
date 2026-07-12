@@ -17,22 +17,24 @@ function succeeded(request, values = {}) {
   };
 }
 
-function failed(request, category, message, details = {}, retry = {}) {
+function failed(request, category, message, details = {}, retry = {}, values = {}) {
   return {
     schemaVersion: 'v1',
     jobId: request.jobId,
     attemptId: request.attemptId,
     status: 'failed',
-    outputs: [],
-    resourceUpdates: [],
+    outputs: values.outputs || [],
+    resourceUpdates: values.resourceUpdates || [],
     diagnostics: {
       summary: message,
-      artifactRefs: [],
+      artifactRefs: values.artifactRefs || [],
+      ...(values.fields ? { fields: values.fields } : {}),
     },
     retry: {
       recommended: Boolean(retry.recommended),
       ...(retry.category ? { category: retry.category } : {}),
       ...(Number.isInteger(retry.delayMs) ? { delayMs: retry.delayMs } : {}),
+      ...(retry.resumeCheckpoint ? { resumeCheckpoint: retry.resumeCheckpoint } : {}),
     },
     error: {
       category,

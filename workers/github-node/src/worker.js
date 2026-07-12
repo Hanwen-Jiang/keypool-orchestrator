@@ -10,6 +10,7 @@ const { refreshSession } = require('./github/refresh');
 const { verifySession } = require('./github/verify');
 const { consumeOAuthSession } = require('./oauth/consume');
 const { cancelled, failed } = require('./task-result');
+const { adapterFailure } = require('./github/errors');
 
 const REDACTED = '[REDACTED]';
 
@@ -139,6 +140,7 @@ class WorkerServer {
       const dependencies = attemptDependencies(request, attempt.controller.signal, {
         liveFactories: this.liveFactories,
         readiness: this.readiness,
+        registerSecret: redactor.addSecret,
       });
       result = await handler(request, dependencies);
       if (attempt.controller.signal.aborted) result = cancelled(request);
@@ -146,7 +148,9 @@ class WorkerServer {
         result = failed(request, 'fatal', 'worker task returned an invalid result');
       }
     } catch (error) {
-      result = failed(request, 'fatal', redactor(String(error.message || error)).slice(0, 2048));
+      result = attempt.controller.signal.aborted
+        ? cancelled(request)
+        : adapterFailure(request, error);
     }
 
     clearTimeout(attempt.deadlineTimer);
@@ -273,13 +277,20 @@ function waitForDelay(delayMs, signal) {
 }
 
 function makeRedactor(secretMap) {
-  const secrets = [...new Set(Object.values(secretMap || {}).filter((value) => typeof value === 'string' && value))]
-    .sort((left, right) => right.length - left.length || left.localeCompare(right));
-  return (value) => {
+  const secrets = [];
+  const addSecret = (value) => {
+    if (typeof value !== 'string' || !value || secrets.includes(value)) return;
+    secrets.push(value);
+    secrets.sort((left, right) => right.length - left.length || left.localeCompare(right));
+  };
+  for (const value of Object.values(secretMap || {})) addSecret(value);
+  const redactor = (value) => {
     let redacted = String(value);
     for (const secret of secrets) redacted = redacted.split(secret).join(REDACTED);
     return redacted;
   };
+  redactor.addSecret = addSecret;
+  return redactor;
 }
 
 function redactDocument(value, redactor) {

@@ -4,6 +4,7 @@ const { DuplicateEmailError, registrationOutcome, resolveIdentity } = require('.
 const { retrieveOTP } = require('./otp');
 const { writeStorageStateArtifact } = require('./serialize');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
+const { adapterFailure, isAdapterError } = require('./errors');
 
 async function produceSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -50,11 +51,12 @@ async function produceSession(request, dependencies = {}) {
       artifactRefs: [artifactRef],
     });
   } catch (error) {
-    if (error instanceof DuplicateEmailError || error.code === 'duplicate_email') {
+    if (error instanceof DuplicateEmailError || (error && error.code === 'duplicate_email')) {
       return failed(request, 'invalid_config', 'reserved identity was rejected as already associated', {
         field: 'identityRef',
       });
     }
+    if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'invalid_config', 'GitHub session production input was rejected', {
       field: identity ? 'registration' : 'identityRef',
     });

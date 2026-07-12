@@ -1,5 +1,7 @@
 'use strict';
 
+const { AdapterError } = require('../github/errors');
+
 const LIVE_TASKS = new Set([
   'github.session.produce',
   'github.session.verify',
@@ -50,7 +52,11 @@ function attemptDependencies(request, signal, options = {}) {
   const factories = options.liveFactories || DEFAULT_LIVE_FACTORIES;
   const factory = factories[request.taskType];
   if (typeof factory !== 'function') throw new Error('live dependency factory is unavailable');
-  const dependencies = factory({ request, readiness: options.readiness });
+  const dependencies = factory({
+    request,
+    readiness: options.readiness,
+    registerSecret: options.registerSecret,
+  });
   if (!dependencies || typeof dependencies !== 'object' || Array.isArray(dependencies)) {
     throw new Error('live dependency factory returned an invalid value');
   }
@@ -58,9 +64,11 @@ function attemptDependencies(request, signal, options = {}) {
 }
 
 async function unavailableLiveAdapter() {
-  const error = new Error('live adapter is unavailable');
-  error.code = 'unsupported_capability';
-  throw error;
+  throw new AdapterError({
+    code: 'live_adapter_unavailable',
+    category: 'unsupported_capability',
+    message: 'live adapter is unavailable',
+  });
 }
 
 module.exports = { attemptDependencies, validateRequestMode };

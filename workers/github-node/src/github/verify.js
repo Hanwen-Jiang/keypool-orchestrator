@@ -1,6 +1,7 @@
 'use strict';
 
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
+const { adapterFailure, isAdapterError } = require('./errors');
 
 async function verifySession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -19,7 +20,8 @@ async function verifySession(request, dependencies = {}) {
       deadline: request.deadline,
       signal: dependencies.signal,
     });
-  } catch (_) {
+  } catch (error) {
+    if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'transient_network', 'GitHub session verification failed', {}, {
       recommended: true,
       category: 'transient_network',
