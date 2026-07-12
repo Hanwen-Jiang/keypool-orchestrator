@@ -95,6 +95,16 @@ func TestContainerDefinitionsUseMultiStageNonRootRuntime(t *testing.T) {
 	}
 }
 
+func TestControllerBuildStageIncludesEmbeddedCatalog(t *testing.T) {
+	root := repositoryRoot(t)
+	dockerfile := readFile(t, filepath.Join(root, "Dockerfile"))
+	catalogCopy := strings.Index(dockerfile, "COPY catalog ./catalog")
+	controllerBuild := strings.Index(dockerfile, "RUN CGO_ENABLED=0 go build")
+	if catalogCopy < 0 || controllerBuild < 0 || catalogCopy > controllerBuild {
+		t.Fatalf("controller build stage must copy the embedded catalog before go build")
+	}
+}
+
 func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 	root := repositoryRoot(t)
 	encoded := []byte(readFile(t, filepath.Join(root, "docker-compose.yml")))
@@ -347,6 +357,11 @@ func TestDistributionIncludesQuickstartDocumentationAndAutomation(t *testing.T) 
 	}
 	if !strings.Contains(strings.ToLower(readme), "license") || !strings.Contains(strings.ToLower(readme), "decision") {
 		t.Error("README does not preserve license selection as a publication decision")
+	}
+	for _, token := range []string{"guided wizard", "--config-json"} {
+		if !strings.Contains(readme, token) {
+			t.Errorf("README omits guided profile creation detail %q", token)
+		}
 	}
 
 	makefile := readFile(t, filepath.Join(root, "Makefile"))

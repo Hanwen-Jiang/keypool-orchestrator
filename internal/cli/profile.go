@@ -44,15 +44,20 @@ func (app *application) newProfileCreateCommand() *cobra.Command {
 			if name == "" {
 				return fmt.Errorf("--name is required")
 			}
-			config, err := decodeJSONObject(configJSON)
-			if err != nil {
-				return err
-			}
 			databaseHandle, err := app.openDatabase(command.Context())
 			if err != nil {
 				return err
 			}
 			defer databaseHandle.Close()
+			if !command.Flags().Changed("config-json") {
+				return app.runProfileWizard(
+					command.Context(), command.InOrStdin(), databaseHandle, name, schemaVersion,
+				)
+			}
+			config, err := decodeJSONObject(configJSON)
+			if err != nil {
+				return err
+			}
 			service := profiles.NewService(profiles.NewRepository(databaseHandle), profiles.ServiceOptions{Now: app.now})
 			revision, err := service.CreateRevision(command.Context(), name, schemaVersion, config)
 			if err != nil {
@@ -64,7 +69,7 @@ func (app *application) newProfileCreateCommand() *cobra.Command {
 	}
 	command.Flags().StringVar(&name, "name", "", "profile name")
 	command.Flags().StringVar(&schemaVersion, "schema-version", "v1", "configuration schema version")
-	command.Flags().StringVar(&configJSON, "config-json", "{}", "profile configuration JSON object")
+	command.Flags().StringVar(&configJSON, "config-json", "", "profile configuration JSON object; bypasses the guided wizard")
 	return command
 }
 

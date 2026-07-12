@@ -112,10 +112,24 @@ The modular CLI supports validated manifests and immutable revisions:
 ```bash
 poolctl connector add sink --manifest-json '{...}'
 poolctl site add https://site.invalid --manifest-json '{...}'
-poolctl profile create --name example --config-json '{...}'
+poolctl profile create --name example
 poolctl profile list --name example
 poolctl profile set-default example
 poolctl run --profile example
+```
+
+`profile create` starts the guided wizard by default. It lists installed
+connectors, sites, and sinks; asks only fields from the selected manifests;
+validates those values against their JSON Schemas; renders one redacted diff;
+and creates the immutable revision only after explicit confirmation. Enter
+arrays and objects as JSON. Secret questions accept references and use
+non-echoing input on an interactive terminal.
+
+Automation that already owns validated profile JSON can bypass the guided
+wizard explicitly:
+
+```bash
+poolctl profile create --name example --config-json '{"protocol":"mail-register"}'
 ```
 
 Store only `env://`, `file://`, `keyring://`, or `docker-secret://` references

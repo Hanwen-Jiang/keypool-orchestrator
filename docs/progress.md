@@ -114,10 +114,11 @@
 - [x] Documentation now covers CLI-first quickstart, architecture, configuration, connectors, AI slots/MCP, migration, operations, backup/restore, troubleshooting, security, contribution, and release. CI covers all language checks, race/contracts/schemas, dependency audit, secret/history scans, container builds, and an explicitly gated live-test job; release remains fail-closed without an owner-selected `LICENSE`.
 - [x] Fresh Task 18 local verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, `make release-scan`, `go test ./internal/distribution -race -count=1`, focused `cmd/poold` race tests, both worker entrypoint health/help probes, Python wheelhouse construction, actionlint 1.7.7, and `git diff --check` pass. Go/Node/Python audits report no known vulnerabilities and both secret scans report `findings=0`.
 - [x] Fresh completion-audit source characterization: the hash-pinned read-only GitHub suite passes 8/8 and the compatibility suite passes 10/10 without loading source runtime state or invoking live mutation.
+- [x] `poolctl profile create` now starts a two-stage guided wizard when `--config-json` is absent: it snapshots installed connector/site/sink choices, expands only selected manifest schemas and the selected trigger branch, parses typed terminal answers, hides secret input on a TTY, validates selected subtrees with format assertions and no external `$ref`, shows one fully redacted diff, and commits only after `y`/`yes`. The explicit JSON automation path remains compatible.
 
 ## Completion Audit Gaps
 
-- [ ] `poolctl profile create` must invoke the capability-driven wizard, discover installed choices, display a redacted diff, and persist only after explicit terminal confirmation.
+- [ ] Complete guided option discovery for manifest `optionSource` fields that require live site groups/models or sink groups. Installed registry selections are now automatic; remote snapshots still need just-in-time resolution after base URL/secret fields are answered.
 - [ ] `poolctl run resume` must reopen a persisted stale-option checkpoint and apply either a run-only override or a new immutable profile revision.
 - [ ] Confirmed profile trigger policies must install persistent schedules, including independent GitHub-session stock policy.
 - [ ] Production `poold` must resolve configured local, Sub2API, and custom sinks rather than only a startup-wide local sink.
@@ -204,4 +205,4 @@
 
 ## Exact Next Task
 
-Implement the first completion-audit gap with strict TDD: connect the existing capability-driven question generator and wizard engine to `poolctl profile create`, using installed registry manifests/options, terminal-safe secret input, a fully redacted confirmation diff, and immutable persistence only after explicit confirmation. Preserve the existing `--config-json` automation path. Then continue through the ordered gaps in `docs/audit/completion-audit.md`; the Docker and publication gates remain last.
+Extend the guided engine with just-in-time option snapshot resolution. For Sub2API sinks, discover groups only after the selected instance's base URL and admin-key reference have been entered, using bounded redirect-free HTTP and request-scoped secret resolution; add the equivalent site group/model discovery boundary without guessing unsupported adapters. Then persist stale snapshots/checkpoints for one-node `run resume` repair. Continue through the ordered gaps in `docs/audit/completion-audit.md`; Docker and publication gates remain last.

@@ -5,6 +5,7 @@ go 1.26.5
 require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/spf13/cobra v1.10.2
+	golang.org/x/term v0.43.0
 	modernc.org/sqlite v1.53.0
 )
 

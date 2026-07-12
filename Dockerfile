@@ -4,6 +4,7 @@ FROM golang:1.26.5-bookworm AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY catalog ./catalog
 COPY cmd ./cmd
 COPY contracts ./contracts
 COPY internal ./internal

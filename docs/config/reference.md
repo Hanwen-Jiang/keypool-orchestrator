@@ -63,6 +63,31 @@ All executable profiles contain:
 flags take precedence. Profiles without `run.jobType` retain the generic
 `acquire` fallback.
 
+## Guided profile creation
+
+`poolctl profile create --name <name>` is interactive unless
+`--config-json` is explicitly supplied. The guided path reads installed
+connector and site manifests from SQLite, then asks for:
+
+1. acquisition protocol;
+2. mail address and message connectors plus any installed optional
+   proxy/solver/LLM connector;
+3. one or more installed sites and sinks;
+4. trigger mode;
+5. only the configuration fields contributed by those selections.
+
+Static and installed options are displayed with their IDs and snapshot hash.
+Array and object answers use JSON syntax. Boolean, integer, and number answers
+are parsed into their JSON types. Each selected configuration subtree is
+validated against its original manifest JSON Schema with format assertions;
+external schema references are rejected rather than fetched.
+
+Before persistence, the CLI writes one complete diff to stderr. Secret
+references appear only as their scheme plus a stable fingerprint, and an
+interactive terminal disables echo while reading a secret question. Answering
+anything other than `y` or `yes` leaves profile history unchanged. Machine
+automation may use `--config-json` as the explicit advanced bypass.
+
 ## Mail-register profile
 
 `mailRegister` fields are:
