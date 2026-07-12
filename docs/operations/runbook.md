@@ -1,0 +1,69 @@
+# Operations Runbook
+
+## Start and readiness
+
+```bash
+docker compose up -d --wait
+docker compose ps
+docker compose exec poold poolctl health --url http://127.0.0.1:8080
+```
+
+`poold` performs database recovery and probes both workers before starting the
+REST listener. `/healthz` indicates process health; `/readyz` indicates API
+readiness. A failed worker preflight prevents a ready status.
+
+## Initialize and trigger
+
+```bash
+docker compose exec poold poolctl init --non-interactive --fixture
+docker compose exec poold poolctl profile list
+docker compose exec poold poolctl run --profile fixture-mail
+```
+
+For dynamic triggers, send an immutable revision, target, protocol, and job type
+to `POST /v1/runs` with a bearer token and unique `Idempotency-Key`. Repeating
+the same identity returns the same run instead of duplicating acquisition.
+
+## Inspect and resume
+
+Use `GET /v1/runs/{id}` or MCP `run.inspect` to read the sanitized run
+projection. For a paused run, repair only the checkpoint field and resume with:
+
+```bash
+poolctl run resume RUN_ID
+```
+
+MCP `run.resume` provides the same state transition for external agents.
+Terminal runs cannot be resumed.
+
+## Outbox operations
+
+Delivery failures leave the acquired credential committed and the job in a
+resumable delivery state. The daemon retries due deliveries independently; do
+not rerun registration to repair a sink outage. Verify sink health and remote
+idempotency lookup before changing delivery state.
+
+## Graceful shutdown
+
+```bash
+docker compose stop -t 30 poold
+```
+
+SIGTERM cancels scheduler and job loops, stops accepting HTTP work, performs a
+bounded HTTP shutdown, and lets active worker cancellation finish. On restart,
+recovery interrupts stale attempts, releases leases, resets resumable jobs, and
+recovers pending deliveries.
+
+## Logs and diagnostics
+
+Controller output is structured and redacted. Worker stdout is protocol-only;
+bounded stderr is sanitized before inclusion in errors. Diagnostic bundles omit
+resolved secret values and private runtime artifacts.
+
+## Routine checks
+
+- Check `/readyz` and both worker entrypoint `health` commands.
+- Monitor queued/paused/failed job counts and due outbox deliveries.
+- Verify data, run, secret, and backup permissions.
+- Run `make dependency-audit` and `make release-scan` before upgrades.
+- Back up SQLite and referenced secret material as one consistency unit.

@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_live_tests:
+        description: Run explicitly authorized live tests
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: workers/github-node/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: workers/compatibility-python/pyproject.toml
+      - name: Install Node dependencies
+        run: npm --prefix workers/github-node ci
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade 'pip==26.1.2'
+          .venv/bin/pip install -e 'workers/compatibility-python[dev,compatibility]'
+          .venv/bin/pip install 'pip-audit==2.9.0'
+      - name: Install Go vulnerability scanner
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      - name: Go format check
+        run: make fmt-check
+      - name: Format, lint, unit, schema, secret scan, and build
+        run: make verify
+      - name: Explicit repository secret scan
+        run: make secret-scan
+      - name: Race detector
+        run: make test-race
+      - name: Cross-language contracts
+        run: make test-contract
+      - name: Dependency audit
+        run: make dependency-audit
+      - name: Working tree and Git history scan
+        run: make release-scan
+
+  container-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: make container-config
+      - name: Build controller and worker images
+        run: make container-build
+
+  live-tests:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_tests }}
+    runs-on: ubuntu-latest
+    environment: live-tests
+    env:
+      KEYPOOL_ENABLE_LIVE_TESTS: '1'
+      KEYPOOL_LIVE_TEST_RESOURCES: ${{ secrets.KEYPOOL_LIVE_TEST_RESOURCES }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+      - name: Run explicitly authorized live tests
+        run: make test-live

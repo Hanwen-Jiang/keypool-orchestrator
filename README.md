@@ -1,0 +1,165 @@
+# Keypool Orchestrator
+
+Keypool Orchestrator is a Go control plane for two offline-testable acquisition
+protocols:
+
+- `mail-register`: obtain mail, correlate OTP, register at a compatible site,
+  normalize the resulting key, and deliver it through the outbox.
+- `gh-session`: produce and manage GitHub session resources, then lease a
+  session to an OAuth site and deliver the normalized site key through the same
+  outbox.
+
+The controller owns SQLite state, immutable profiles, schedules, leases,
+credentials, and deliveries. Node and Python workers communicate only through
+Worker Protocol v1 over stdio.
+
+## Docker quickstart
+
+The default Compose configuration binds to `127.0.0.1`, uses an explicitly
+inert fixture API token, runs as a non-root user, and keeps application files
+read-only.
+
+```bash
+docker compose up -d --build --wait
+docker compose exec poold poolctl init --non-interactive --fixture
+```
+
+Run the two normalized fixture pipelines without editing source or supplying
+real credentials:
+
+```bash
+docker compose exec poold poolctl run --profile fixture-mail
+docker compose exec poold poolctl run --profile fixture-github
+```
+
+The commands return machine-readable JSON containing each run ID. Inspect a
+run through the authenticated API, replacing `RUN_ID` with that value:
+
+```bash
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $(cat deploy/fixture-api-token.txt)" \
+  "http://127.0.0.1:8080/v1/runs/RUN_ID"
+```
+
+Resume a paused run after repairing its exact checkpoint:
+
+```bash
+docker compose exec poold poolctl run resume RUN_ID
+```
+
+GitHub session production remains independently triggerable. This is separate
+from the seeded inert session used by the standalone OAuth fixture:
+
+```bash
+docker compose exec poold poolctl run --profile fixture-github-production
+```
+
+The fixture profiles are:
+
+| Profile | Job type | Result |
+| --- | --- | --- |
+| `fixture-mail` | `site.register` | Normalized credential and local delivery |
+| `fixture-github` | `site.oauth.consume` | Normalized credential and local delivery |
+| `fixture-github-production` | `github.session.produce` | Reusable session resource only |
+
+Stop and remove the fixture state:
+
+```bash
+docker compose down -v
+```
+
+The checked-in token is only for loopback fixture use. Before exposing the
+controller, create an owner-only random token file and set
+`KEYPOOL_API_TOKEN_FILE` in a local `.env` file. Do not commit that file.
+
+## Native controller
+
+Native users need Go 1.26.5 or later, Node 20 or later, Python 3.12, and the worker
+dependencies. Build the binaries with:
+
+```bash
+go build -o build/poolctl ./cmd/poolctl
+go build -o build/poold ./cmd/poold
+go build -o build/poolmcp ./cmd/poolmcp
+```
+
+Initialize state and start the controller with explicit worker commands:
+
+```bash
+build/poolctl --data-dir ./data init --non-interactive --fixture
+
+build/poold \
+  --database ./data/keypool.db \
+  --repository-root "$PWD" \
+  --run-root "$PWD/run/jobs" \
+  --fixture-root "$PWD/testdata/fixtures" \
+  --github-worker "$PWD/scripts/worker-entrypoint-github.sh" \
+  --compatibility-worker "$PWD/scripts/worker-entrypoint-compatibility.sh" \
+  --local-sink-id sink-local \
+  --local-sink-root "$PWD/data/local-sink"
+```
+
+Users who keep the controller native but run workers in containers can point
+`--github-worker` and `--compatibility-worker` at
+`scripts/worker-docker-github.sh` and
+`scripts/worker-docker-compatibility.sh`. Set `KEYPOOL_RUN_ROOT` to the same
+absolute run directory mounted into those containers.
+
+## Configuration workflow
+
+The modular CLI supports validated manifests and immutable revisions:
+
+```bash
+poolctl connector add sink --manifest-json '{...}'
+poolctl site add https://site.invalid --manifest-json '{...}'
+poolctl profile create --name example --config-json '{...}'
+poolctl profile list --name example
+poolctl profile set-default example
+poolctl run --profile example
+```
+
+Store only `env://`, `file://`, `keyring://`, or `docker-secret://` references
+in profile JSON. Resolved values are request-scoped and are not written to
+SQLite, logs, summaries, or diagnostics.
+
+## Verification
+
+Default checks perform no live registrations or external mutations:
+
+```bash
+make verify
+make test-race
+make dependency-audit
+make release-scan
+```
+
+Container checks require Docker:
+
+```bash
+make container-config
+make container-build
+```
+
+`make test-live` refuses to run unless both `KEYPOOL_ENABLE_LIVE_TESTS=1` and
+`KEYPOOL_LIVE_TEST_RESOURCES` are explicitly set to approved disposable test
+resources.
+
+## Documentation
+
+- [Architecture](docs/architecture/overview.md)
+- [Configuration reference](docs/config/reference.md)
+- [Connector authoring](docs/connectors/authoring.md)
+- [AI slots, Prompt Packs, and MCP](docs/ai-slots.md)
+- [Legacy migration](docs/migration/legacy-import.md)
+- [Operations runbook](docs/operations/runbook.md)
+- [Backup and restore](docs/operations/backup.md)
+- [Troubleshooting](docs/operations/troubleshooting.md)
+- [Security policy](SECURITY.md)
+- [Contribution guide](CONTRIBUTING.md)
+- [Release procedure](docs/release.md)
+
+## Publication status
+
+The project name, final GitHub organization/module path, and software license
+remain publication decisions. No license has been selected and no `LICENSE`
+file is included. Select and review a license before publishing a release.

@@ -1,19 +1,33 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/api"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/daemon"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/pipeline"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/sinks"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
 )
+
+const httpShutdownTimeout = 5 * time.Second
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -36,11 +50,49 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	flags.SetOutput(stderr)
 	databasePath := flags.String("database", "", "path to the SQLite controller database")
 	recoverOnly := flags.Bool("recover-only", false, "run startup recovery and exit")
+	listenAddress := flags.String("listen", "", "optional REST API listen address")
+	apiTokenRef := flags.String("api-token-ref", "", "secret reference for REST API bearer authentication")
+	repositoryRoot := flags.String("repository-root", "", "repository root used by local workers")
+	runRoot := flags.String("run-root", "", "owner-only worker run directory")
+	fixtureRoot := flags.String("fixture-root", "", "read-only sanitized fixture directory")
+	githubWorker := flags.String("github-worker", "", "GitHub worker executable")
+	compatibilityWorker := flags.String("compatibility-worker", "", "compatibility worker executable")
+	localSinkIDs := flags.String("local-sink-id", "", "comma-separated sink IDs routed to local storage")
+	localSinkRoot := flags.String("local-sink-root", "", "owner-only local sink directory")
+	pollInterval := flags.Duration("poll-interval", 500*time.Millisecond, "queued job polling interval")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if *databasePath == "" {
 		_, _ = fmt.Fprintln(stderr, "poold: --database is required")
+		return 2
+	}
+	if (*listenAddress == "") != (*apiTokenRef == "") {
+		_, _ = fmt.Fprintln(stderr, "poold: --listen and --api-token-ref must be configured together")
+		return 2
+	}
+	if *recoverOnly && *listenAddress != "" {
+		_, _ = fmt.Fprintln(stderr, "poold: --recover-only cannot serve the REST API")
+		return 2
+	}
+	pipelineValues := []string{
+		*repositoryRoot, *runRoot, *fixtureRoot, *githubWorker, *compatibilityWorker,
+		*localSinkIDs, *localSinkRoot,
+	}
+	pipelineConfigured := false
+	for _, value := range pipelineValues {
+		pipelineConfigured = pipelineConfigured || value != ""
+	}
+	if pipelineConfigured {
+		for _, value := range pipelineValues {
+			if value == "" {
+				_, _ = fmt.Fprintln(stderr, "poold: worker roots, both workers, and local sink configuration must be complete")
+				return 2
+			}
+		}
+	}
+	if *pollInterval <= 0 {
+		_, _ = fmt.Fprintln(stderr, "poold: --poll-interval must be positive")
 		return 2
 	}
 	databaseHandle, err := database.Open(ctx, *databasePath, database.Options{})
@@ -58,17 +110,104 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			scheduler.PersistentInventoryOptions{},
 		),
 	})
-	controller := daemon.New(databaseHandle, daemon.Options{Scheduler: schedulerRunner})
+	var acquisition daemon.Runner
+	var sinkResolver daemon.SinkResolver
+	var workerSupervisor *workers.Supervisor
+	var workerProcesses []struct {
+		name string
+		spec workers.ProcessSpec
+	}
+	if pipelineConfigured {
+		realRepositoryRoot, err := canonicalDirectory(*repositoryRoot)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: repository root: %v\n", err)
+			return 1
+		}
+		realFixtureRoot, err := canonicalDirectory(*fixtureRoot)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: fixture root: %v\n", err)
+			return 1
+		}
+		absoluteRunRoot, err := filepath.Abs(*runRoot)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: run root: %v\n", err)
+			return 1
+		}
+		for name, command := range map[string]string{
+			"GitHub": *githubWorker, "compatibility": *compatibilityWorker,
+		} {
+			if !filepath.IsAbs(command) {
+				_, _ = fmt.Fprintf(stderr, "poold: %s worker path must be absolute\n", name)
+				return 2
+			}
+			info, err := os.Stat(command)
+			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+				_, _ = fmt.Fprintf(stderr, "poold: %s worker must be an executable regular file\n", name)
+				return 1
+			}
+		}
+		resolver := secrets.NewResolver(secrets.ResolverOptions{})
+		workerSupervisor = workers.NewSupervisor(workers.SupervisorOptions{Resolver: resolver})
+		workerProcesses = []struct {
+			name string
+			spec workers.ProcessSpec
+		}{
+			{name: "github", spec: workers.ProcessSpec{Command: *githubWorker, Directory: realRepositoryRoot}},
+			{name: "compatibility", spec: workers.ProcessSpec{Command: *compatibilityWorker, Directory: realRepositoryRoot}},
+		}
+		acquisition, err = pipeline.NewRunner(databaseHandle, pipeline.Options{
+			Supervisor:          workerSupervisor,
+			GitHubWorker:        workerProcesses[0].spec,
+			CompatibilityWorker: workerProcesses[1].spec,
+			RunRoot:             absoluteRunRoot, FixtureRoot: realFixtureRoot,
+		})
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: configure acquisition pipeline: %v\n", err)
+			return 1
+		}
+		localSink, err := sinks.NewLocalSink(sinks.LocalOptions{Directory: *localSinkRoot})
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: configure local sink: %v\n", err)
+			return 1
+		}
+		allowed := make(map[string]struct{})
+		for _, raw := range strings.Split(*localSinkIDs, ",") {
+			identifier := strings.TrimSpace(raw)
+			if identifier == "" || identifier != raw {
+				_, _ = fmt.Fprintln(stderr, "poold: local sink IDs must be non-empty without surrounding whitespace")
+				return 2
+			}
+			allowed[identifier] = struct{}{}
+		}
+		sinkResolver = localSinkResolver{allowed: allowed, sink: localSink}
+	}
+	controller := daemon.New(databaseHandle, daemon.Options{
+		Scheduler: schedulerRunner, Runner: acquisition, SinkResolver: sinkResolver,
+		PollInterval: *pollInterval,
+	})
 	recovery, err := controller.Recover(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "poold: recover state: %v\n", err)
 		return 1
 	}
+	workerStatus := make(map[string]string, len(workerProcesses))
+	for _, worker := range workerProcesses {
+		health, err := workerSupervisor.Probe(ctx, worker.spec)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: probe %s worker: %v\n", worker.name, err)
+			return 1
+		}
+		if health.Status != "healthy" {
+			_, _ = fmt.Fprintf(stderr, "poold: %s worker is %s\n", worker.name, health.Status)
+			return 1
+		}
+		workerStatus[worker.name] = health.Status
+	}
 	status := "ready"
 	if *recoverOnly {
 		status = "recovered"
 	}
-	if err := json.NewEncoder(stdout).Encode(map[string]any{
+	statusDocument := map[string]any{
 		"status": status,
 		"recovery": map[string]any{
 			"interruptedAttempts": recovery.Jobs.InterruptedAttempts,
@@ -76,11 +215,55 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			"resetJobs":           recovery.Jobs.ResetJobs,
 			"recoveredDeliveries": recovery.Deliveries,
 		},
-	}); err != nil {
+	}
+	if len(workerStatus) > 0 {
+		statusDocument["workers"] = workerStatus
+	}
+	var listener net.Listener
+	var httpServer *http.Server
+	if *listenAddress != "" {
+		reference, err := secrets.ParseReference(*apiTokenRef)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: parse API token reference: %v\n", err)
+			return 1
+		}
+		resolved, err := secrets.NewResolver(secrets.ResolverOptions{}).Resolve(ctx, reference)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: resolve API token reference: %v\n", err)
+			return 1
+		}
+		token := bytes.TrimSpace(resolved)
+		if len(token) == 0 {
+			secrets.Wipe(resolved)
+			_, _ = fmt.Fprintln(stderr, "poold: resolved API token is empty")
+			return 1
+		}
+		listener, err = net.Listen("tcp", *listenAddress)
+		if err != nil {
+			secrets.Wipe(resolved)
+			_, _ = fmt.Fprintf(stderr, "poold: listen for REST API: %v\n", err)
+			return 1
+		}
+		apiServer := api.NewServer(api.ServerOptions{Database: databaseHandle, BearerToken: token})
+		secrets.Wipe(resolved)
+		httpServer = apiServer.HTTPServer(listener.Addr().String())
+		statusDocument["api"] = listener.Addr().String()
+	}
+	if err := json.NewEncoder(stdout).Encode(statusDocument); err != nil {
+		if listener != nil {
+			_ = listener.Close()
+		}
 		_, _ = fmt.Fprintf(stderr, "poold: write status: %v\n", err)
 		return 1
 	}
 	if *recoverOnly {
+		return 0
+	}
+	if httpServer != nil {
+		if err := serveControllerHTTP(ctx, controller, httpServer, listener); err != nil {
+			_, _ = fmt.Fprintf(stderr, "poold: serve controller: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 	if err := controller.Serve(ctx); err != nil {
@@ -90,13 +273,120 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	return 0
 }
 
+func serveControllerHTTP(
+	ctx context.Context,
+	controller *daemon.Daemon,
+	httpServer *http.Server,
+	listener net.Listener,
+) error {
+	runtimeContext, cancelRuntime := context.WithCancel(ctx)
+	defer cancelRuntime()
+	controllerDone := make(chan error, 1)
+	httpDone := make(chan error, 1)
+	go func() { controllerDone <- controller.Serve(runtimeContext) }()
+	go func() { httpDone <- httpServer.Serve(listener) }()
+
+	var runtimeErr error
+	controllerFinished := false
+	httpFinished := false
+	select {
+	case <-ctx.Done():
+	case err := <-controllerDone:
+		controllerFinished = true
+		if err != nil {
+			runtimeErr = fmt.Errorf("scheduler: %w", err)
+		} else if ctx.Err() == nil {
+			runtimeErr = fmt.Errorf("scheduler stopped before shutdown")
+		}
+	case err := <-httpDone:
+		httpFinished = true
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			runtimeErr = fmt.Errorf("REST API: %w", err)
+		} else if ctx.Err() == nil {
+			runtimeErr = fmt.Errorf("REST API stopped before shutdown")
+		}
+	}
+	cancelRuntime()
+	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), httpShutdownTimeout)
+	shutdownErr := httpServer.Shutdown(shutdownContext)
+	cancelShutdown()
+	if !controllerFinished {
+		select {
+		case err := <-controllerDone:
+			if runtimeErr == nil && err != nil && !errors.Is(err, context.Canceled) {
+				runtimeErr = fmt.Errorf("scheduler shutdown: %w", err)
+			}
+		case <-time.After(httpShutdownTimeout):
+			if runtimeErr == nil {
+				runtimeErr = fmt.Errorf("scheduler shutdown timed out")
+			}
+		}
+	}
+	if !httpFinished {
+		select {
+		case err := <-httpDone:
+			if runtimeErr == nil && err != nil && !errors.Is(err, http.ErrServerClosed) {
+				runtimeErr = fmt.Errorf("REST API shutdown: %w", err)
+			}
+		case <-time.After(httpShutdownTimeout):
+			if runtimeErr == nil {
+				runtimeErr = fmt.Errorf("REST API shutdown timed out")
+			}
+		}
+	}
+	if runtimeErr != nil {
+		return runtimeErr
+	}
+	if shutdownErr != nil && !errors.Is(shutdownErr, context.Canceled) {
+		return fmt.Errorf("REST API graceful shutdown: %w", shutdownErr)
+	}
+	return nil
+}
+
+type localSinkResolver struct {
+	allowed map[string]struct{}
+	sink    sinks.Sink
+}
+
+func (resolver localSinkResolver) Resolve(sinkID string) (sinks.Sink, error) {
+	if _, exists := resolver.allowed[sinkID]; !exists || resolver.sink == nil {
+		return nil, fmt.Errorf("sink %q is not configured for local delivery", sinkID)
+	}
+	return resolver.sink, nil
+}
+
+func canonicalDirectory(value string) (string, error) {
+	absolute, err := filepath.Abs(value)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("must be a non-symlink directory")
+	}
+	return filepath.EvalSymlinks(absolute)
+}
+
 func writeUsage(writer io.Writer) {
 	_, _ = fmt.Fprintln(writer, "poold - Keypool Orchestrator controller")
 	_, _ = fmt.Fprintln(writer, "")
 	_, _ = fmt.Fprintln(writer, "Usage:")
-	_, _ = fmt.Fprintln(writer, "  poold --database PATH [--recover-only]")
+	_, _ = fmt.Fprintln(writer, "  poold --database PATH [--listen ADDRESS --api-token-ref REF] [--recover-only]")
 	_, _ = fmt.Fprintln(writer, "")
 	_, _ = fmt.Fprintln(writer, "Options:")
 	_, _ = fmt.Fprintln(writer, "  --database PATH  path to the SQLite controller database")
+	_, _ = fmt.Fprintln(writer, "  --listen ADDRESS  optional REST API listen address")
+	_, _ = fmt.Fprintln(writer, "  --api-token-ref REF  secret reference for REST API bearer authentication")
+	_, _ = fmt.Fprintln(writer, "  --repository-root PATH  repository root for local worker processes")
+	_, _ = fmt.Fprintln(writer, "  --run-root PATH  owner-only worker run directory")
+	_, _ = fmt.Fprintln(writer, "  --fixture-root PATH  sanitized fixture directory")
+	_, _ = fmt.Fprintln(writer, "  --github-worker PATH  GitHub worker executable")
+	_, _ = fmt.Fprintln(writer, "  --compatibility-worker PATH  compatibility worker executable")
+	_, _ = fmt.Fprintln(writer, "  --local-sink-id IDS  comma-separated local sink IDs")
+	_, _ = fmt.Fprintln(writer, "  --local-sink-root PATH  owner-only local sink directory")
+	_, _ = fmt.Fprintln(writer, "  --poll-interval DURATION  queued job polling interval")
 	_, _ = fmt.Fprintln(writer, "  --recover-only   run startup recovery and exit")
 }

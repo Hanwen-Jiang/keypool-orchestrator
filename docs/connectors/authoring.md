@@ -1,0 +1,85 @@
+# Connector Authoring
+
+## Start with a manifest
+
+Use a declarative ConnectorManifest or SiteManifest whenever the required
+behavior fits an existing worker or panel family. Code adapters are reserved
+for missing behavior that cannot be expressed by a manifest.
+
+Validate a connector before installation:
+
+```bash
+poolctl connector add KIND --manifest-json "$(cat connector.json)"
+```
+
+Validate a site in the same way:
+
+```bash
+poolctl site add https://site.invalid --manifest-json "$(cat site.json)"
+```
+
+The CLI checks the v1 JSON Schema and rejects a manifest whose ID, kind, URL,
+or version does not match the requested installation.
+
+## Connector contract
+
+A ConnectorManifest includes:
+
+- stable `connectorId`, `kind`, and semantic `version`;
+- implementation type and optional endpoint;
+- advertised capabilities and task types;
+- a closed configuration schema;
+- JSON Pointer paths for every secret field;
+- a bounded health task.
+
+Advertise only capabilities proven by sanitized fixtures. Unknown behavior
+must return `unsupported_capability`; interactive work must return
+`manual_required` with a resumable checkpoint.
+
+Minimal connector slots are:
+
+| Kind | Required operations |
+| --- | --- |
+| Mail | acquire/release mailbox, snapshot, poll messages |
+| Sink | health, discover options, idempotency lookup, upsert credential |
+| Solver | capabilities, create, poll, cancel |
+| Site | only unsupported registration/auth/key methods |
+
+## Worker-backed implementation
+
+Workers use newline-delimited JSON-RPC 2.0 over stdio. They must implement
+`initialize`, `health`, `capabilities`, `execute`, and `cancel`, then emit
+ordered `event` and one terminal `result` notification. Do not write logs to
+stdout; stdout is reserved for protocol frames.
+
+Each execution receives a deadline, absolute owner-only run directory,
+resolved non-secret config, transient secret inputs, and resource leases. A
+worker must not own global config, schedules, SQLite, or sink delivery.
+
+Run the shared suite against a worker command:
+
+```bash
+go run ./cmd/contracttest --worker "path/to/worker"
+```
+
+## HTTP custom sink v1
+
+The custom sink sends a POST envelope with `schemaVersion`, `operation`, and
+`params`. Supported operations are `health`, `discover`, `lookup`, and
+`upsert`. Responses contain the same schema version, `ok: true`, and a result
+object. Only the public credential allowlist is forwarded; the resolved key is
+request-scoped and is wiped after the call.
+
+## Verification checklist
+
+1. Schema validation passes for valid and rejected examples.
+2. Fixture replay covers success, cancellation, typed failures, and stale
+   remote options.
+3. The shared protocol or connector contract passes.
+4. Artifact paths remain within the run directory and owner-only.
+5. Secret scanning reports zero findings.
+6. Any live probe is separately authorized and uses disposable resources.
+7. Installation is an explicit, atomic, versioned action with rollback.
+
+See `docs/prompt-packs` for new-site, mail API, domain-mail API, solver, and
+custom-sink onboarding templates.

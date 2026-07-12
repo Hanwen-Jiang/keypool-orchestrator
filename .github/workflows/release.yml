@@ -1,0 +1,81 @@
+name: Release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate semantic version without a leading v
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require owner-selected license
+        run: |
+          test -f LICENSE || {
+            echo 'LICENSE is an unresolved publication decision; release is blocked.' >&2
+            exit 1
+          }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: workers/github-node/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install verification dependencies
+        run: |
+          npm --prefix workers/github-node ci
+          python -m venv .venv
+          .venv/bin/pip install --upgrade 'pip==26.1.2'
+          .venv/bin/pip install -e 'workers/compatibility-python[dev,compatibility]'
+          .venv/bin/pip install 'pip-audit==2.9.0'
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      - name: Verify release source
+        run: |
+          make verify
+          make test-race
+          make dependency-audit
+          make release-scan
+      - name: Build release candidate binaries
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$' || {
+            echo 'version must be a SemVer-compatible value' >&2
+            exit 1
+          }
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            output="dist/keypool-orchestrator-${VERSION}-${os}-${arch}"
+            mkdir -p "$output"
+            for command in poolctl poold poolmcp; do
+              GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build \
+                -trimpath -ldflags='-s -w' \
+                -o "$output/$command" "./cmd/$command"
+            done
+            tar -C dist -czf "$output.tar.gz" "${output#dist/}"
+            rm -rf "$output"
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keypool-orchestrator-${{ inputs.version }}
+          path: dist/
+          if-no-files-found: error

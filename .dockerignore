@@ -1,6 +1,10 @@
 .git
 .github
 .worktrees
+docs/audit
+docs/superpowers
+migration
+testdata/secret-scan
 .env
 .env.*
 !.env.example

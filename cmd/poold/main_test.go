@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/cli"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
 	"github.com/keypool-orchestrator/keypool-orchestrator/internal/scheduler"
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
 )
 
 func TestRunHelpAndRecoverOnly(t *testing.T) {
@@ -203,4 +210,333 @@ func TestRunProvidesPersistentInventoryToPoolDemandScheduler(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("poold inventory scheduler ignored context cancellation")
 	}
+}
+
+func TestRunServesReadinessAndGracefullyStopsHTTP(t *testing.T) {
+	root := t.TempDir()
+	secretPath := filepath.Join(root, "api-credential")
+	if err := os.WriteFile(secretPath, []byte("fixture-api-value\n"), 0o600); err != nil {
+		t.Fatalf("write API credential fixture: %v", err)
+	}
+	databasePath := filepath.Join(root, "pool.db")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stdoutReader, stdoutWriter := io.Pipe()
+	t.Cleanup(func() {
+		_ = stdoutReader.Close()
+		_ = stdoutWriter.Close()
+	})
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- runContext(ctx, []string{
+			"--database", databasePath,
+			"--listen", "127.0.0.1:0",
+			"--api-token-ref", "file://" + filepath.ToSlash(secretPath),
+		}, stdoutWriter, &stderr)
+	}()
+	statusLine := make(chan []byte, 1)
+	statusError := make(chan error, 1)
+	go func() {
+		line, err := bufio.NewReader(stdoutReader).ReadBytes('\n')
+		if err != nil {
+			statusError <- err
+			return
+		}
+		statusLine <- line
+	}()
+	var encoded []byte
+	select {
+	case encoded = <-statusLine:
+	case err := <-statusError:
+		t.Fatalf("read poold HTTP status: %v stderr=%s", err, stderr.String())
+	case code := <-done:
+		t.Fatalf("poold HTTP exited before readiness code=%d stderr=%s", code, stderr.String())
+	case <-time.After(2 * time.Second):
+		t.Fatalf("poold HTTP did not report readiness stderr=%s", stderr.String())
+	}
+	var status struct {
+		Status string `json:"status"`
+		API    string `json:"api"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(encoded), &status); err != nil {
+		t.Fatalf("decode poold HTTP status: %v output=%s", err, encoded)
+	}
+	if status.Status != "ready" || status.API == "" {
+		t.Fatalf("poold HTTP status=%#v", status)
+	}
+	response, err := http.Get("http://" + status.API + "/readyz")
+	if err != nil {
+		t.Fatalf("request poold readiness: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("poold readiness status=%d", response.StatusCode)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("poold graceful shutdown exit=%d stderr=%s", code, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("poold HTTP ignored cancellation stderr=%s", stderr.String())
+	}
+	if _, err := http.Get("http://" + status.API + "/readyz"); err == nil {
+		t.Fatal("poold HTTP listener remained open after graceful shutdown")
+	}
+}
+
+func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
+	repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("make poold worker repository root absolute: %v", err)
+	}
+	repositoryRoot, err = filepath.EvalSymlinks(repositoryRoot)
+	if err != nil {
+		t.Fatalf("resolve poold worker repository root: %v", err)
+	}
+	t.Setenv("KEYPOOL_APP_ROOT", repositoryRoot)
+	t.Setenv("KEYPOOL_POOL_DAEMON_MAIL_ADDRESS", "fixture.user@recipient.invalid")
+	t.Setenv("KEYPOOL_POOL_DAEMON_ACCOUNT_VALUE", "fixture-account-value")
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "pool.db")
+	databaseHandle, err := database.Open(context.Background(), databasePath, database.Options{})
+	if err != nil {
+		t.Fatalf("open poold worker database: %v", err)
+	}
+	t.Cleanup(func() { _ = databaseHandle.Close() })
+	now := time.Now().UTC()
+	if _, err := databaseHandle.ExecContext(context.Background(), `
+		INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
+		VALUES ('fixture-new-api', '1.0.0', '{}', ?, ?);
+		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
+		VALUES ('sink-local', 'sink', '1.0.0', '{}', ?, ?);`,
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("seed poold worker registry: %v", err)
+	}
+	profileService := profiles.NewService(
+		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{Now: func() time.Time { return now }},
+	)
+	revision, err := profileService.CreateRevision(context.Background(), "poold-mail", "v1", map[string]any{
+		"protocol": "mail-register",
+		"mailRegister": map[string]any{
+			"mailboxResourceId": "mailbox-poold-fixture",
+			"sourceIdentityRef": "identity-poold-fixture",
+			"addressSecretRef":  "env://KEYPOOL_POOL_DAEMON_MAIL_ADDRESS",
+			"accountSecretRef":  "env://KEYPOOL_POOL_DAEMON_ACCOUNT_VALUE",
+			"mailFixtureRef":    "mail/otp-messages.json",
+			"siteFixtureRef":    "sites/new-api.json",
+			"selectedGroupId":   "gpt-pro",
+			"keyOptions":        map[string]any{"name": "fixture-key"},
+			"apiBaseURL":        "https://api.fixture-new-api.invalid/v1",
+			"platform":          "openai",
+			"siteVersion":       "1.0.0",
+			"connectorVersions": map[string]any{"compatibility-python": "0.3.0"},
+			"sinkId":            "sink-local",
+			"sinkMapping":       map[string]any{"mode": "openai", "groups": []any{"gpt-pro"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create poold worker profile: %v", err)
+	}
+	triggered, err := scheduler.NewTriggerService(
+		databaseHandle, scheduler.TriggerServiceOptions{Now: func() time.Time { return now }},
+	).Trigger(context.Background(), scheduler.TriggerRequest{
+		ProfileRevisionID: revision.ID, TargetID: "fixture-new-api",
+		Protocol: "mail-register", JobType: "site.register",
+		TriggerKey: "poold-worker-fixture", Source: "manual-cli",
+	})
+	if err != nil {
+		t.Fatalf("queue poold worker fixture: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- runContext(ctx, []string{
+			"--database", databasePath,
+			"--repository-root", repositoryRoot,
+			"--run-root", filepath.Join(root, "runs"),
+			"--fixture-root", filepath.Join(repositoryRoot, "testdata", "fixtures"),
+			"--github-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-github.sh"),
+			"--compatibility-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
+			"--local-sink-id", "sink-local",
+			"--local-sink-root", filepath.Join(root, "local-sink"),
+			"--poll-interval", "10ms",
+		}, &stdout, &stderr)
+	}()
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job, err := jobService.GetJob(context.Background(), triggered.JobID)
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatalf("load poold worker job: %v", err)
+		}
+		if job.State == workflow.StateSucceeded {
+			break
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("poold worker exited early code=%d state=%s stderr=%s", code, job.State, stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("poold worker job timed out state=%s stderr=%s", job.State, stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("poold worker shutdown code=%d stderr=%s", code, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("poold worker supervision ignored cancellation")
+	}
+	records, err := filepath.Glob(filepath.Join(root, "local-sink", "records", "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("poold local sink records=%v error=%v", records, err)
+	}
+	info, err := os.Stat(records[0])
+	if err != nil {
+		t.Fatalf("stat poold local record: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("poold local record mode=%04o", info.Mode().Perm())
+	}
+	var status struct {
+		Workers map[string]string `json:"workers"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &status); err != nil {
+		t.Fatalf("decode poold worker status: %v output=%s", err, stdout.String())
+	}
+	if status.Workers["github"] != "healthy" || status.Workers["compatibility"] != "healthy" {
+		t.Fatalf("poold worker readiness=%#v", status.Workers)
+	}
+}
+
+func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
+	repositoryRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("make fixture bootstrap repository root absolute: %v", err)
+	}
+	repositoryRoot, err = filepath.EvalSymlinks(repositoryRoot)
+	if err != nil {
+		t.Fatalf("resolve fixture bootstrap repository root: %v", err)
+	}
+	t.Setenv("KEYPOOL_APP_ROOT", repositoryRoot)
+	root := t.TempDir()
+	dataDirectory := filepath.Join(root, "data")
+	executePoolctl(t, dataDirectory, "init", "--non-interactive", "--fixture")
+	jobIDs := make([]string, 0, 3)
+	for _, profileName := range []string{"fixture-github-production", "fixture-github", "fixture-mail"} {
+		output := executePoolctl(t, dataDirectory, "run", "--profile", profileName)
+		var result struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(output, &result); err != nil || result.ID == "" {
+			t.Fatalf("decode fixture run %s: id=%q error=%v output=%s", profileName, result.ID, err, output)
+		}
+		jobIDs = append(jobIDs, result.ID)
+	}
+	databasePath := filepath.Join(dataDirectory, "keypool.db")
+	databaseHandle, err := database.Open(context.Background(), databasePath, database.Options{})
+	if err != nil {
+		t.Fatalf("open fixture bootstrap database: %v", err)
+	}
+	defer databaseHandle.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- runContext(ctx, []string{
+			"--database", databasePath,
+			"--repository-root", repositoryRoot,
+			"--run-root", filepath.Join(root, "runs"),
+			"--fixture-root", filepath.Join(repositoryRoot, "testdata", "fixtures"),
+			"--github-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-github.sh"),
+			"--compatibility-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
+			"--local-sink-id", "sink-local",
+			"--local-sink-root", filepath.Join(root, "local-sink"),
+			"--poll-interval", "10ms",
+		}, &stdout, &stderr)
+	}()
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		allSucceeded := true
+		for _, jobID := range jobIDs {
+			job, err := jobService.GetJob(context.Background(), jobID)
+			if err != nil {
+				cancel()
+				<-done
+				t.Fatalf("load fixture bootstrap job: %v", err)
+			}
+			if job.State != workflow.StateSucceeded {
+				allSucceeded = false
+			}
+		}
+		if allSucceeded {
+			break
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("fixture bootstrap poold exited early code=%d stderr=%s", code, stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("fixture bootstrap jobs timed out stderr=%s", stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("fixture bootstrap shutdown code=%d stderr=%s", code, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("fixture bootstrap poold ignored cancellation")
+	}
+	for table, want := range map[string]int{"credentials": 2, "sink_deliveries": 2} {
+		var count int
+		if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+			t.Fatalf("count fixture bootstrap %s: %v", table, err)
+		}
+		if count != want {
+			t.Fatalf("fixture bootstrap %s count=%d want %d", table, count, want)
+		}
+	}
+	records, err := filepath.Glob(filepath.Join(root, "local-sink", "records", "*.json"))
+	if err != nil || len(records) != 2 {
+		t.Fatalf("fixture bootstrap local records=%v error=%v", records, err)
+	}
+}
+
+func executePoolctl(t *testing.T, dataDirectory string, arguments ...string) []byte {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	command := cli.NewRoot(cli.Dependencies{
+		DataDirectory: dataDirectory,
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+		Random:        bytes.NewReader(bytes.Repeat([]byte{0x51}, 128)),
+	})
+	command.SetArgs(arguments)
+	if err := command.Execute(); err != nil {
+		t.Fatalf("execute poolctl %v: %v stderr=%s", arguments, err, stderr.String())
+	}
+	return bytes.TrimSpace(stdout.Bytes())
 }

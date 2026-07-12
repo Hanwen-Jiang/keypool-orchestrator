@@ -302,6 +302,90 @@ func TestSupervisorRedactsTerminalResultFields(t *testing.T) {
 	}
 }
 
+func TestSupervisorProbesWorkerHealthAndClosesProcess(t *testing.T) {
+	workerStopped := make(chan struct{})
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			health, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if health.Method != MethodHealth {
+				return fmt.Errorf("method=%s want health", health.Method)
+			}
+			if err := codec.Write(Message{
+				JSONRPC: "2.0",
+				ID:      health.ID,
+				Result: marshalScript(HealthResult{
+					Status:    "healthy",
+					CheckedAt: time.Now().UTC(),
+				}),
+			}); err != nil {
+				return err
+			}
+			if _, err := codec.Read(); err == nil {
+				return errors.New("worker stdin remained open after health probe")
+			}
+			close(workerStopped)
+			return nil
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{
+		Factory:                factory,
+		InitializationTimeout:  time.Second,
+		ProcessShutdownTimeout: 100 * time.Millisecond,
+	})
+
+	health, err := supervisor.Probe(context.Background(), ProcessSpec{Command: "fixture-worker"})
+	if err != nil {
+		t.Fatalf("probe worker health: %v", err)
+	}
+	if health.Status != "healthy" || health.CheckedAt.IsZero() {
+		t.Fatalf("worker health=%#v", health)
+	}
+	select {
+	case <-workerStopped:
+	case <-time.After(time.Second):
+		t.Fatal("health probe did not close and reap worker")
+	}
+}
+
+func TestSupervisorBoundsWorkerHealthProbe(t *testing.T) {
+	factory := &scriptedProcessFactory{scripts: []workerScript{
+		func(codec *Codec, _ io.Writer) error {
+			if err := scriptInitialize(codec, ProtocolV1); err != nil {
+				return err
+			}
+			request, err := codec.Read()
+			if err != nil {
+				return err
+			}
+			if request.Method != MethodHealth {
+				return fmt.Errorf("method=%s want health", request.Method)
+			}
+			_, err = codec.Read()
+			return err
+		},
+	}}
+	supervisor := NewSupervisor(SupervisorOptions{
+		Factory:                factory,
+		InitializationTimeout:  20 * time.Millisecond,
+		ProcessShutdownTimeout: 100 * time.Millisecond,
+	})
+
+	started := time.Now()
+	_, err := supervisor.Probe(context.Background(), ProcessSpec{Command: "fixture-worker"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("health probe error=%v want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("health probe exceeded bound: %s", elapsed)
+	}
+}
+
 func supervisorFixtureRequest(t *testing.T) contracts.JobRequest {
 	t.Helper()
 	request := fixtureJobRequest()

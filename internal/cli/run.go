@@ -32,10 +32,10 @@ func (app *application) newRunCommand() *cobra.Command {
 		Short: "Create an acquisition run",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			if strings.TrimSpace(targetID) == "" || strings.TrimSpace(targetID) != targetID {
-				return fmt.Errorf("--target is required and must not contain surrounding whitespace")
+			if targetID != "" && strings.TrimSpace(targetID) != targetID {
+				return fmt.Errorf("--target must not contain surrounding whitespace")
 			}
-			if strings.TrimSpace(jobType) == "" || strings.TrimSpace(jobType) != jobType {
+			if jobType != "" && strings.TrimSpace(jobType) != jobType {
 				return fmt.Errorf("--job-type must not be empty or contain surrounding whitespace")
 			}
 			if triggerKey == "" {
@@ -66,6 +66,10 @@ func (app *application) newRunCommand() *cobra.Command {
 			if !ok || (protocol != "gh-session" && protocol != "mail-register") {
 				return fmt.Errorf("profile revision %q has no supported protocol", revision.ID)
 			}
+			targetID, jobType, err = resolveRunDefaults(config, targetID, jobType)
+			if err != nil {
+				return err
+			}
 			triggered, err := scheduler.NewTriggerService(
 				databaseHandle,
 				scheduler.TriggerServiceOptions{Now: app.now},
@@ -95,9 +99,36 @@ func (app *application) newRunCommand() *cobra.Command {
 	command.Flags().StringVar(&revisionID, "revision", "", "specific immutable profile revision")
 	command.Flags().StringVar(&targetID, "target", "", "site or stock target ID")
 	command.Flags().StringVar(&triggerKey, "trigger-key", "", "manual idempotency key; generated when omitted")
-	command.Flags().StringVar(&jobType, "job-type", "acquire", "worker job type")
+	command.Flags().StringVar(&jobType, "job-type", "", "worker job type; defaults to the profile or acquire")
 	command.AddCommand(app.newRunResumeCommand())
 	return command
+}
+
+func resolveRunDefaults(config map[string]any, targetID, jobType string) (string, string, error) {
+	if targetID == "" || jobType == "" {
+		if rawDefaults, exists := config["run"]; exists {
+			defaults, ok := rawDefaults.(map[string]any)
+			if !ok {
+				return "", "", fmt.Errorf("profile run defaults must be a JSON object")
+			}
+			if targetID == "" {
+				targetID, _ = defaults["targetId"].(string)
+			}
+			if jobType == "" {
+				jobType, _ = defaults["jobType"].(string)
+			}
+		}
+	}
+	if strings.TrimSpace(targetID) == "" || strings.TrimSpace(targetID) != targetID {
+		return "", "", fmt.Errorf("--target is required and must not contain surrounding whitespace")
+	}
+	if jobType == "" {
+		jobType = "acquire"
+	}
+	if strings.TrimSpace(jobType) == "" || strings.TrimSpace(jobType) != jobType {
+		return "", "", fmt.Errorf("--job-type must not be empty or contain surrounding whitespace")
+	}
+	return targetID, jobType, nil
 }
 
 func (app *application) newRunResumeCommand() *cobra.Command {

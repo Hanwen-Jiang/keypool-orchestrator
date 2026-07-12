@@ -2,7 +2,7 @@
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
 **Current phase:** Phase 7 distribution and publication readiness.
-**Last updated:** 2026-07-11.
+**Last updated:** 2026-07-12.
 
 ## Decisions
 
@@ -40,7 +40,7 @@
 - Persistent schedules use compare-and-swap decision sequences and store every decision plus random-window or inventory state. Manual CLI, dynamic API, random-window, and pool-demand policies share one trigger service whose created/existing result comes from the job insertion transaction.
 - Worker-owned resources are controller-persisted with create/update/quarantine/release semantics, owner-only artifact containment, immutable creation provenance, active inventory, and atomic lease selection. GitHub production and OAuth consumption use independent minimal profile revisions while sharing this resource pool.
 - Worker event sequences are local to one worker process; the controller records them under an attempt-global sequence and retains the worker sequence in sanitized payload evidence. A claimed OTP binds its owner-only material reference to the resource so restart recovery skips mailbox polling and resumes at site execution.
-- Docker Compose will use an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images will support native `poold` through `docker run --rm -i` worker commands.
+- Docker Compose uses an all-in-one controller runtime image so `poold` can supervise Node and Python over stdio. Separate worker images support native `poold` through `docker run --rm -i` worker commands.
 - Managed LLM adapters snapshot validated configuration, reject canonical header conflicts, resolve API keys and secret headers for each request, clone caller HTTP clients with redirect following disabled, bound request/response bodies and time, dynamically redact reflected values, and map one proposal response schema through OpenAI-compatible, Anthropic, Gemini, or declarative custom HTTP protocols.
 - Managed-AI and Prompt-Pack modes prepare one immutable `ProposalRequest` snapshot. Raw evidence appears only in explicitly labeled `untrusted-data` envelopes; the shared draft parser binds request/task/subject identity, exact evidence hashes, trusted tests/acceptance, content-addressed artifacts, and controller-selected relative artifact roots.
 - Prompt Pack bundles preflight the complete path tree, reject symlink ancestors, stage every owner-only directory/file before replacement, and retain the previous destination on validation or staging failure.
@@ -49,6 +49,9 @@
 - Proposal fixture paths reject every symlink component. Adapter contract checks stage content-addressed source/test artifacts in a private temporary module, execute a fixed language-specific test command with a scrubbed environment, then run the repository contract suite; overflow is a hard error and command output persists only as SHA-256 evidence.
 - Registry installation never writes generated code into the live source tree. One transactional SQLite current-installation pointer resolves to the immutable proposal document and its content-addressed artifacts; site/connector manifests update their controller tables in the same transaction, while adapter consumers resolve `CurrentProposal`. Rollback writes a new approved installation history row and switches the pointer without deleting proposals or prior installations.
 - Install, rollback, and optional live probes require persisted explicit approval IDs. Migration 0005 preserves pre-migration rows with the non-empty `legacy-unrecorded` marker while all service-created installation rows require a caller-supplied approval ID.
+- Distribution security baselines pin Go 1.26.5, Playwright 1.61.1, and pip 26.1.2 across local contracts, CI, release, and image builds. Dependency audit failures are fixed at their source rather than excluded.
+- The checked-in Compose API token is an explicitly inert fixture for loopback-only startup. Non-fixture or non-loopback use requires an external secret file selected through `KEYPOOL_API_TOKEN_FILE`.
+- Release scanning covers tracked working-tree content, untracked content, forbidden runtime paths, and every reachable Git blob without printing matched values.
 - No license is selected without user confirmation.
 
 ## Completed Evidence Checks
@@ -104,6 +107,11 @@
 - [x] Managed-AI and written Prompt-Pack fixtures pass through the same parser and produce equivalent verified proposals. Prompt-like evidence cannot choose tools, paths, methods, checks, or installation state; unverified proposals fail install, failed checks remain draft with typed error codes, and explicitly approved verified site, connector, and adapter proposals install and roll back.
 - [x] Local verification validates canonical proposal/manifest schemas, rejects root-internal and escaping fixture symlinks, runs fixed task fixture suites, executes generated adapter tests in an owner-only staged module with a scrubbed environment, treats bounded-output overflow as a hard failure, and stores only content/command output hashes. Production option discovery returns registry sites/sinks and redirect-safe Sub2API groups without exposing resolved secrets.
 - [x] Fresh Task 17 verification: `go test ./internal/mcp ./internal/registry ./internal/promptpack -race -count=1`, `go vet ./internal/mcp ./internal/registry ./cmd/poolmcp`, `make verify`, `make test-contract`, `go test ./... -race -count=1`, `go build ./...`, `git diff --check`, and `go run ./cmd/secretscan --path .` pass. MCP coverage is 76.4% and registry coverage is 68.4%; Node reports 13/13, Python 46/46, strict mypy covers 34 files, all three Worker Protocol contracts pass, and secret scan reports 0 findings.
+- [x] Phase 7 Task 18 distribution gate: the bundled controller and separate worker Dockerfiles use multi-stage, non-root runtimes; Compose keeps application files read-only, mounts only named data/run volumes plus tmpfs and a Docker secret, drops all capabilities, prevents privilege gain, binds loopback by default, and defines bounded health/shutdown behavior. Native controller users can invoke either worker through restricted `docker run --rm -i` wrappers.
+- [x] `poolctl init --non-interactive --fixture` installs the local sink, two sanitized sites, three immutable runnable profiles, and an inert GitHub session. Fixture values exist only in `0600` files referenced by SQLite; repeated initialization creates no duplicate revision/resource and preserves an existing default profile. Profile `run.targetId` and `run.jobType` supply CLI defaults.
+- [x] The production `poold` entrypoint performs recovery, probes both real stdio workers, exposes authenticated REST plus unauthenticated readiness, runs scheduler and sequential job polling loops, routes local outbox deliveries, and shuts HTTP/runtime loops down within bounds. The full fixture test completes GitHub production, OAuth consumption, and mail registration with 2 credentials, 2 deliveries, and 2 owner-only local records.
+- [x] Documentation now covers CLI-first quickstart, architecture, configuration, connectors, AI slots/MCP, migration, operations, backup/restore, troubleshooting, security, contribution, and release. CI covers all language checks, race/contracts/schemas, dependency audit, secret/history scans, container builds, and an explicitly gated live-test job; release remains fail-closed without an owner-selected `LICENSE`.
+- [x] Fresh Task 18 local verification: `make clean verify`, `make test-race`, `PATH="$(go env GOPATH)/bin:$PATH" make dependency-audit`, `make release-scan`, `go test ./internal/distribution -race -count=1`, focused `cmd/poold` race tests, both worker entrypoint health/help probes, Python wheelhouse construction, actionlint 1.7.7, and `git diff --check` pass. Go/Node/Python audits report no known vulnerabilities and both secret scans report `findings=0`.
 
 ## Phase Gates
 
@@ -168,11 +176,12 @@
 
 ### Phase 7: distribution and publication readiness
 
-- [ ] Compose configuration starts a healthy controller supervising both workers.
-- [ ] A new user can initialize and create a profile without source edits.
-- [ ] CI covers format, lint, unit/race, contracts, schemas, secret scan, dependencies, and images.
-- [ ] Final working-tree, artifact, build-context, and Git-history scans pass.
-- [ ] License remains an explicit publication decision until the user selects one.
+- [ ] A Docker-capable host proves `docker compose config/build/up`, controller readiness with both workers healthy, and all three fixture jobs end to end.
+- [x] Local distribution contracts prove non-root/read-only container definitions, worker health entrypoints, writable data/run boundaries, API readiness, bounded graceful shutdown, and native worker-container wrappers.
+- [x] A new user can initialize three runnable fixture profiles without source edits; both protocols complete through the same local outbox in the native integration gate.
+- [x] CI covers format, lint, unit/race, contracts, schemas, secret scan, dependency audit, container images, and explicit live-test gating.
+- [x] Final working-tree, artifact, build-context, and Git-history scans pass with zero findings.
+- [x] License and final publication organization remain explicit owner decisions; no `LICENSE` file was added.
 
 ## Current Blockers and Constraints
 
@@ -182,4 +191,4 @@
 
 ## Exact Next Task
 
-Execute Phase 7 Task 18: begin with distribution contract tests for image entrypoints, non-root users, read-only application files, writable data/run mounts, worker command discovery, API readiness, and graceful shutdown before writing Dockerfiles or Compose configuration.
+On a Docker-capable host, run `docker compose config --quiet`, `docker compose build --no-cache`, `docker compose up -d --wait`, initialize fixtures, execute `fixture-github-production`, `fixture-github`, and `fixture-mail`, verify both worker statuses plus 2 credentials/2 deliveries/2 local records, and finish with `docker compose down -v`. After that gate, obtain the owner's final GitHub organization/module-path and software-license decisions before publication.

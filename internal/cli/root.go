@@ -35,11 +35,14 @@ type application struct {
 func NewRoot(dependencies Dependencies) *cobra.Command {
 	dataDirectory := dependencies.DataDirectory
 	if dataDirectory == "" {
-		configDirectory, err := os.UserConfigDir()
-		if err != nil {
-			configDirectory = "."
+		dataDirectory = os.Getenv("KEYPOOL_DATA_DIR")
+		if dataDirectory == "" {
+			configDirectory, err := os.UserConfigDir()
+			if err != nil {
+				configDirectory = "."
+			}
+			dataDirectory = filepath.Join(configDirectory, "keypool-orchestrator")
 		}
-		dataDirectory = filepath.Join(configDirectory, "keypool-orchestrator")
 	}
 	stdout := dependencies.Stdout
 	if stdout == nil {
@@ -77,6 +80,7 @@ func NewRoot(dependencies Dependencies) *cobra.Command {
 	root.PersistentFlags().StringVar(&app.dataDirectory, "data-dir", app.dataDirectory, "controller data directory")
 	root.PersistentFlags().StringVar(&app.databaseOverride, "database", app.databaseOverride, "SQLite database path")
 	root.AddCommand(
+		app.newHealthCommand(),
 		app.newInitCommand(),
 		app.newConnectorCommand(),
 		app.newSiteCommand(),

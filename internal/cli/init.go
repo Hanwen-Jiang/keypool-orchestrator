@@ -12,10 +12,11 @@ import (
 )
 
 type initResult struct {
-	DataDirectory string `json:"dataDirectory"`
-	DatabasePath  string `json:"databasePath"`
-	APITokenRef   string `json:"apiTokenRef"`
-	ConfigPath    string `json:"configPath"`
+	DataDirectory   string   `json:"dataDirectory"`
+	DatabasePath    string   `json:"databasePath"`
+	APITokenRef     string   `json:"apiTokenRef"`
+	ConfigPath      string   `json:"configPath"`
+	FixtureProfiles []string `json:"fixtureProfiles,omitempty"`
 }
 
 type systemConfig struct {
@@ -24,17 +25,21 @@ type systemConfig struct {
 }
 
 func (app *application) newInitCommand() *cobra.Command {
-	return &cobra.Command{
+	var fixture bool
+	command := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize owner-only controller state",
 		Args:  cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
-			return app.initialize(command)
+			return app.initialize(command, fixture)
 		},
 	}
+	command.Flags().Bool("non-interactive", false, "confirm that initialization must not prompt")
+	command.Flags().BoolVar(&fixture, "fixture", false, "install sanitized offline fixture profiles")
+	return command
 }
 
-func (app *application) initialize(command *cobra.Command) error {
+func (app *application) initialize(command *cobra.Command, fixture bool) error {
 	absoluteData, err := filepath.Abs(app.dataDirectory)
 	if err != nil {
 		return fmt.Errorf("resolve data directory: %w", err)
@@ -73,15 +78,24 @@ func (app *application) initialize(command *cobra.Command) error {
 	if err != nil {
 		return fmt.Errorf("initialize database: %w", err)
 	}
+	var fixtureProfiles []string
+	if fixture {
+		fixtureProfiles, err = app.bootstrapFixtures(command.Context(), databaseHandle, absoluteData)
+		if err != nil {
+			_ = databaseHandle.Close()
+			return fmt.Errorf("initialize fixtures: %w", err)
+		}
+	}
 	if err := databaseHandle.Close(); err != nil {
 		return fmt.Errorf("close initialized database: %w", err)
 	}
 	app.progress("initialized controller state at %s", absoluteData)
 	return app.writeResult(initResult{
-		DataDirectory: absoluteData,
-		DatabasePath:  absoluteDatabase,
-		APITokenRef:   tokenReference,
-		ConfigPath:    configPath,
+		DataDirectory:   absoluteData,
+		DatabasePath:    absoluteDatabase,
+		APITokenRef:     tokenReference,
+		ConfigPath:      configPath,
+		FixtureProfiles: fixtureProfiles,
 	})
 }
 

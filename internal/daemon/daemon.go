@@ -37,6 +37,7 @@ type Options struct {
 	RetryDelay          time.Duration
 	MaxDeliveryAttempts int
 	Scheduler           SchedulerLoop
+	PollInterval        time.Duration
 }
 
 type RecoverySummary struct {
@@ -50,9 +51,14 @@ type Daemon struct {
 	runner       Runner
 	sinkResolver SinkResolver
 	scheduler    SchedulerLoop
+	pollInterval time.Duration
 }
 
 func New(databaseHandle *sql.DB, options Options) *Daemon {
+	pollInterval := options.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 500 * time.Millisecond
+	}
 	return &Daemon{
 		jobs: jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: options.Now}),
 		outbox: sinks.NewOutbox(databaseHandle, sinks.OutboxOptions{
@@ -63,19 +69,94 @@ func New(databaseHandle *sql.DB, options Options) *Daemon {
 		runner:       options.Runner,
 		sinkResolver: options.SinkResolver,
 		scheduler:    options.Scheduler,
+		pollInterval: pollInterval,
 	}
 }
 
 func (daemon *Daemon) Serve(ctx context.Context) error {
-	if daemon.scheduler == nil {
+	type serviceLoop struct {
+		name string
+		run  func(context.Context) error
+	}
+	var loops []serviceLoop
+	if daemon.scheduler != nil {
+		loops = append(loops, serviceLoop{name: "scheduler", run: daemon.scheduler.Run})
+	}
+	if daemon.runner != nil || daemon.sinkResolver != nil {
+		loops = append(loops, serviceLoop{name: "jobs", run: daemon.runJobLoop})
+	}
+	if len(loops) == 0 {
 		<-ctx.Done()
 		return nil
 	}
-	err := daemon.scheduler.Run(ctx)
-	if ctx.Err() != nil && (err == nil || errors.Is(err, context.Canceled)) {
-		return nil
+	runtimeContext, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type loopResult struct {
+		name string
+		err  error
 	}
-	return err
+	results := make(chan loopResult, len(loops))
+	for _, loop := range loops {
+		loop := loop
+		go func() { results <- loopResult{name: loop.name, err: loop.run(runtimeContext)} }()
+	}
+	remaining := len(loops)
+	var runtimeErr error
+	select {
+	case <-ctx.Done():
+	case result := <-results:
+		remaining--
+		if result.err != nil && !errors.Is(result.err, context.Canceled) {
+			runtimeErr = fmt.Errorf("%s loop: %w", result.name, result.err)
+		} else if ctx.Err() == nil {
+			runtimeErr = fmt.Errorf("%s loop stopped before shutdown", result.name)
+		}
+	}
+	cancel()
+	for remaining > 0 {
+		result := <-results
+		remaining--
+		if runtimeErr == nil && result.err != nil && !errors.Is(result.err, context.Canceled) {
+			runtimeErr = fmt.Errorf("%s loop shutdown: %w", result.name, result.err)
+		}
+	}
+	return runtimeErr
+}
+
+func (daemon *Daemon) runJobLoop(ctx context.Context) error {
+	for {
+		if err := daemon.runJobCycle(ctx); err != nil {
+			return err
+		}
+		timer := time.NewTimer(daemon.pollInterval)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+func (daemon *Daemon) runJobCycle(ctx context.Context) error {
+	jobsToRun, err := daemon.jobs.ListNonterminalJobs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, job := range jobsToRun {
+		if job.State == workflow.StatePaused {
+			continue
+		}
+		if err := daemon.RunJob(ctx, job.ID); err != nil {
+			if errors.Is(err, sinks.ErrDeliveryNotDue) || errors.Is(err, sinks.ErrDeliveryBusy) {
+				continue
+			}
+			return fmt.Errorf("process queued job %q: %w", job.ID, err)
+		}
+	}
+	return nil
 }
 
 func (daemon *Daemon) Recover(ctx context.Context) (RecoverySummary, error) {

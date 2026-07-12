@@ -1,6 +1,6 @@
 module github.com/keypool-orchestrator/keypool-orchestrator
 
-go 1.26.0
+go 1.26.5
 
 require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2

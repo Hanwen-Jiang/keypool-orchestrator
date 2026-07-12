@@ -74,6 +74,44 @@ func NewSupervisor(options SupervisorOptions) *Supervisor {
 	}
 }
 
+func (supervisor *Supervisor) Probe(ctx context.Context, spec ProcessSpec) (HealthResult, error) {
+	process, err := supervisor.factory.Start(ctx, spec)
+	if err != nil {
+		return HealthResult{}, err
+	}
+	waitResult := make(chan error, 1)
+	go func() {
+		waitResult <- process.Wait()
+		close(waitResult)
+	}()
+	stderr := &limitedBuffer{limit: supervisor.maxStderrBytes}
+	stderrDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(stderr, process.Stderr())
+		close(stderrDone)
+	}()
+
+	client := NewClient(process.Stdout(), process.Stdin())
+	probeContext, cancelProbe := context.WithTimeout(ctx, supervisor.initializationTimeout)
+	_, err = client.Initialize(probeContext, InitializeParams{
+		ProtocolVersions: []string{ProtocolV1},
+		Controller:       ControllerInfo{ID: "poold", Version: "0.1.0"},
+		MaxFrameBytes:    MaxFrameBytes,
+	})
+	var health HealthResult
+	if err == nil {
+		health, err = client.Health(probeContext)
+	}
+	cancelProbe()
+
+	supervisor.finishProcess(process, waitResult)
+	<-stderrDone
+	if err != nil {
+		return HealthResult{}, withStderr(err, stderr.String(), secrets.NewRedactor())
+	}
+	return health, nil
+}
+
 func (supervisor *Supervisor) Dispatch(
 	ctx context.Context,
 	input DispatchInput,

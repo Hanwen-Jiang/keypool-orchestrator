@@ -69,6 +69,16 @@ func TestRootExposesRequiredCommandTree(t *testing.T) {
 	}
 }
 
+func TestRootUsesConfiguredDataDirectoryEnvironment(t *testing.T) {
+	want := filepath.Join(t.TempDir(), "container-data")
+	t.Setenv("KEYPOOL_DATA_DIR", want)
+	root := NewRoot(Dependencies{})
+	flag := root.PersistentFlags().Lookup("data-dir")
+	if flag == nil || flag.DefValue != want {
+		t.Fatalf("data-dir default=%v want %q", flag, want)
+	}
+}
+
 func TestProfileCommandsAndRunUsePersistentImmutableState(t *testing.T) {
 	dataDirectory := filepath.Join(t.TempDir(), "keypool")
 	executeCLI(t, dataDirectory, "init")
@@ -148,6 +158,41 @@ func TestProfileCommandsAndRunUsePersistentImmutableState(t *testing.T) {
 	}
 	if strings.Contains(resolvedConfigJSON, "trigger-fixture") {
 		t.Fatalf("raw CLI trigger key was persisted: %s", resolvedConfigJSON)
+	}
+}
+
+func TestRunUsesProfileDefaultsWhenFlagsAreOmitted(t *testing.T) {
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	executeCLI(t, dataDirectory, "init")
+	executeCLI(t, dataDirectory,
+		"profile", "create",
+		"--name", "defaulted-run",
+		"--config-json", `{
+			"protocol":"mail-register",
+			"run":{"targetId":"site-defaulted","jobType":"site.register"}
+		}`,
+	)
+	runOutput := executeCLI(t, dataDirectory, "run", "--profile", "defaulted-run")
+	var run map[string]any
+	if err := json.Unmarshal(runOutput.stdout, &run); err != nil {
+		t.Fatalf("decode defaulted run: %v output=%s", err, runOutput.stdout)
+	}
+	if run["jobType"] != "site.register" || run["protocol"] != "mail-register" {
+		t.Fatalf("defaulted run=%#v", run)
+	}
+	var resolvedConfig string
+	databaseHandle, err := database.Open(
+		context.Background(), filepath.Join(dataDirectory, "keypool.db"), database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open defaulted run database: %v", err)
+	}
+	defer databaseHandle.Close()
+	if err := databaseHandle.QueryRow("SELECT resolved_config_json FROM jobs WHERE id = ?", run["id"]).Scan(&resolvedConfig); err != nil {
+		t.Fatalf("load defaulted run snapshot: %v", err)
+	}
+	if !strings.Contains(resolvedConfig, `"targetId":"site-defaulted"`) {
+		t.Fatalf("defaulted run snapshot=%s", resolvedConfig)
 	}
 }
 

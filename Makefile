@@ -3,7 +3,7 @@ SHELL := /bin/sh
 GO_FILES := $(shell find . -name '*.go' -not -path './.worktrees/*')
 NODE_FILES := $(shell find workers/github-node -name '*.js' -not -path '*/node_modules/*' 2>/dev/null)
 
-.PHONY: fmt fmt-check lint lint-go lint-node lint-python test test-go test-node test-python test-contract schema secret-scan build container-build verify clean
+.PHONY: fmt fmt-check lint lint-go lint-node lint-python test test-go test-node test-python test-race test-contract schema secret-scan build audit-go audit-node audit-python dependency-audit container-config container-build release-scan test-live verify clean
 
 fmt:
 	gofmt -w $(GO_FILES)
@@ -27,6 +27,9 @@ test: test-go test-node test-python
 test-go:
 	go test ./...
 
+test-race:
+	go test ./... -race -count=1
+
 test-node:
 	@if test -f workers/github-node/package.json; then npm --prefix workers/github-node test; else echo "node worker not created yet"; fi
 
@@ -48,10 +51,37 @@ secret-scan:
 build:
 	go build ./...
 
-container-build:
-	docker compose build
+audit-go:
+	go mod verify
+	@command -v govulncheck >/dev/null 2>&1 || (echo "govulncheck is required for audit-go" >&2; exit 1)
+	govulncheck ./...
 
-verify: fmt-check lint test schema secret-scan
+audit-node:
+	npm --prefix workers/github-node audit --omit=dev
+
+audit-python:
+	@test -x .venv/bin/pip-audit || (echo ".venv/bin/pip-audit is required for audit-python" >&2; exit 1)
+	.venv/bin/pip-audit
+
+dependency-audit: audit-go audit-node audit-python
+
+container-config:
+	docker compose config --quiet
+
+container-build: container-config
+	docker compose build --no-cache
+
+release-scan:
+	go run ./cmd/secretscan --git-history
+	go run ./cmd/secretscan --path . --include-untracked
+	git diff --check
+
+test-live:
+	@test "$$KEYPOOL_ENABLE_LIVE_TESTS" = "1" || (echo "set KEYPOOL_ENABLE_LIVE_TESTS=1 explicitly" >&2; exit 1)
+	@test -n "$$KEYPOOL_LIVE_TEST_RESOURCES" || (echo "KEYPOOL_LIVE_TEST_RESOURCES must name approved disposable resources" >&2; exit 1)
+	go test ./... -tags=live -run '^TestLive' -count=1
+
+verify: fmt-check lint test test-contract schema secret-scan build
 
 clean:
 	rm -rf coverage dist build .pytest_cache .mypy_cache .ruff_cache

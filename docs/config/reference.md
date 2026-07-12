@@ -1,0 +1,156 @@
+# Configuration Reference
+
+## System configuration
+
+`poolctl init` creates `<data-dir>/config/system.json`, an owner-only API token,
+and the SQLite database. The system document contains only:
+
+| Field | Meaning |
+| --- | --- |
+| `databasePath` | Absolute SQLite path |
+| `apiTokenRef` | Secret reference used by the REST controller |
+
+`KEYPOOL_DATA_DIR` changes the default CLI data directory. `--data-dir` and
+`--database` override it for one command.
+
+`poold` accepts:
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--database` | yes | SQLite database path |
+| `--listen` | with token | REST listen address |
+| `--api-token-ref` | with listen | Bearer-token secret reference |
+| `--repository-root` | pipeline | Canonical read-only repository root |
+| `--run-root` | pipeline | Owner-only artifact root |
+| `--fixture-root` | pipeline | Sanitized fixture root |
+| `--github-worker` | pipeline | Absolute executable worker path |
+| `--compatibility-worker` | pipeline | Absolute executable worker path |
+| `--local-sink-id` | pipeline | Comma-separated local sink allowlist |
+| `--local-sink-root` | pipeline | Owner-only local delivery directory |
+| `--poll-interval` | no | Queued-job polling interval, default `500ms` |
+| `--recover-only` | no | Recover persisted state and exit |
+
+All seven pipeline values must be configured together. Both workers must pass
+`initialize` and `health` before `poold` reports ready.
+
+## Secret references
+
+Accepted schemes are:
+
+- `env://NAME`
+- `file:///absolute/path`
+- `keyring://service/account`
+- `docker-secret://name`
+
+Secret-shaped profile fields and every value inside `keySecretRefs` must use a
+supported reference. Files must be regular, non-symlink, and owner-restricted.
+
+## Profile envelope
+
+All executable profiles contain:
+
+```json
+{
+  "protocol": "mail-register",
+  "run": {
+    "targetId": "site-id",
+    "jobType": "site.register"
+  }
+}
+```
+
+`run.targetId` and `run.jobType` are defaults for `poolctl run`; explicit CLI
+flags take precedence. Profiles without `run.jobType` retain the generic
+`acquire` fallback.
+
+## Mail-register profile
+
+`mailRegister` fields are:
+
+| Field | Meaning |
+| --- | --- |
+| `mailboxResourceId` | Lease identity for the mailbox |
+| `sourceIdentityRef` | Non-secret provenance identifier |
+| `addressSecretRef` | Address secret reference |
+| `accountSecretRef` | Site account secret reference |
+| `mailFixtureRef` | Relative fixture path for offline execution |
+| `siteFixtureRef` | Relative panel-family fixture path |
+| `selectedGroupId` | Live or fixture group ID |
+| `keyOptions` | Adapter-declared key creation options |
+| `apiBaseURL` | Normalized upstream API origin |
+| `platform` | Credential platform, such as `openai` |
+| `siteVersion` | Installed site version |
+| `connectorVersions` | Connector ID to immutable version map |
+| `sinkId` | Delivery sink ID |
+| `sinkMapping` | Sink-specific groups and mutable fields |
+
+## GitHub-session profiles
+
+Production uses these `githubSession` fields:
+
+| Field | Meaning |
+| --- | --- |
+| `sessionId` | Controller-issued session resource ID |
+| `sourceIdentityRef` | Non-secret identity provenance |
+| `emailSecretRef` | GitHub email reference |
+| `passwordSecretRef` | GitHub password reference |
+| `otpSecretRef` | OTP reference |
+| `lifecycleFixtureRef` | Offline lifecycle fixture |
+
+OAuth consumption uses:
+
+| Field | Meaning |
+| --- | --- |
+| `oauthFixtureRef` | Offline site/OAuth fixture |
+| `selectedGroupIds` | Required installed group IDs |
+| `keySecretRefs` | Worker input name to secret reference map |
+| `connectorVersions` | Connector ID to immutable version map |
+| `sinkId` | Delivery sink ID |
+| `sinkMapping` | Sink-specific delivery mapping |
+
+## Connector manifests
+
+The canonical fields are defined by
+`contracts/schemas/v1/connector-manifest.schema.json`. Every manifest declares
+`schemaVersion`, `connectorId`, `kind`, `version`, `implementation`,
+`capabilities`, `configSchema`, `secretFields`, and `healthCheck`. Optional task
+schemas describe worker-backed capabilities.
+
+Built-in configuration fields are declared under `catalog/connectors`. They
+cover LLM protocol/base URL/model/headers/timeout/key reference; mail address
+allocation and retrieval mapping; proxy lease/release; solver capability and
+token reference; local, Sub2API, and custom sinks; and profile trigger policy.
+Those JSON Schemas are authoritative for required, optional, enum, range,
+secret, and live-option constraints.
+
+## Site manifests
+
+The SiteManifest schema requires origins, panel family, registration state,
+auth methods, OTP stage and sources, challenges, endpoints, key options,
+optional probes, and evidence. `catalog/sites/fixture-site.json` is the complete
+offline example.
+
+## Schedules
+
+Manual CLI and authenticated REST triggers share the same idempotent boundary.
+Persistent schedules support:
+
+- `random-window`: `minimumDelay`, `maximumDelay`, `concurrency`, and optional
+  `quietHours` with `start`, `end`, and `timeZone`.
+- `pool-demand`: `minimumUsable`, `target`, `lookahead`, `burstCap`,
+  `snapshotWindow`, `concurrency`, and `stockPolicy` (`automatic`, `manual`, or
+  `disabled`).
+
+GitHub production schedules use a separate stock target and job type.
+
+## REST API
+
+`GET /healthz` and `GET /readyz` are unauthenticated probes. The following
+routes require `Authorization: Bearer <value>`:
+
+- `POST /v1/runs` with an `Idempotency-Key` header
+- `GET /v1/runs/{id}`
+- `POST /v1/runs/{id}/resume`
+
+Requests reject unknown fields, multiple JSON values, bodies above 1 MiB, and
+operations exceeding the bounded request timeout.

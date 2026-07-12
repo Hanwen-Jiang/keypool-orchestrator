@@ -121,6 +121,51 @@ func TestServeRunsSchedulerUntilContextCancellation(t *testing.T) {
 	}
 }
 
+func TestServePollsQueuedJobsUntilContextCancellation(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("9", 64))
+	runner := &fakeRunner{}
+	sink := &daemonSink{}
+	controller := New(databaseHandle, Options{
+		Runner: runner, SinkResolver: staticSinkResolver{"sink-fixture": sink},
+		Now: clock.Now, PollInterval: 5 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- controller.Serve(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		current, err := jobService.GetJob(context.Background(), job.ID)
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatalf("load polled job: %v", err)
+		}
+		if current.State == workflow.StateSucceeded {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("daemon did not process queued job; state=%s", current.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stop polling daemon: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("polling daemon ignored cancellation")
+	}
+	if runner.Calls() != 1 || sink.UpsertCalls() != 1 {
+		t.Fatalf("polled runner calls=%d sink calls=%d", runner.Calls(), sink.UpsertCalls())
+	}
+}
+
 func openDaemonTestDatabase(t *testing.T) (*sql.DB, *daemonClock) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "daemon.db")

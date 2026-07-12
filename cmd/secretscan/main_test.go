@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -127,6 +129,31 @@ func TestScanDetectsForbiddenRuntimePath(t *testing.T) {
 	}
 }
 
+func TestScanRejectsRootSecretDirectoryWithoutRejectingSourcePackage(t *testing.T) {
+	root := t.TempDir()
+	secretPath := filepath.Join(root, "secrets", "safe-name.txt")
+	if err := os.MkdirAll(filepath.Dir(secretPath), 0o700); err != nil {
+		t.Fatalf("create root secret directory: %v", err)
+	}
+	if err := os.WriteFile(secretPath, []byte("inert content\n"), 0o600); err != nil {
+		t.Fatalf("write root secret fixture: %v", err)
+	}
+	sourcePath := filepath.Join(root, "internal", "secrets", "reference.go")
+	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
+		t.Fatalf("create source package fixture: %v", err)
+	}
+	if err := os.WriteFile(sourcePath, []byte("package secrets\n"), 0o600); err != nil {
+		t.Fatalf("write source package fixture: %v", err)
+	}
+	findings, err := Scan(root, ScanOptions{UseIgnoreFile: false})
+	if err != nil {
+		t.Fatalf("scan root secret directory: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Path != "secrets" || findings[0].RuleID != "forbidden-runtime-path" {
+		t.Fatalf("root secret findings=%#v", findings)
+	}
+}
+
 func TestScanReportsSymlinkEscape(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink permissions vary on Windows")
@@ -145,6 +172,67 @@ func TestScanReportsSymlinkEscape(t *testing.T) {
 	}
 	if !hasRule(findings, "symlink-escape") {
 		t.Fatalf("symlink escape was not rejected: %#v", findings)
+	}
+}
+
+func TestCLIIncludeUntrackedControlsWorkingTreeScope(t *testing.T) {
+	root := newGitRepository(t)
+	writeGitFixture(t, root, "tracked.txt", "safe tracked fixture\n")
+	gitCommand(t, root, "add", "tracked.txt")
+	gitCommand(t, root, "commit", "-m", "add safe tracked fixture")
+	unsafeValue := "DETECTION_SENTINEL_UNTRACKED_TOKEN_1234567890"
+	writeGitFixture(t, root, "untracked.env", "api_token="+unsafeValue+"\n")
+
+	var trackedStdout, trackedStderr bytes.Buffer
+	if exitCode := run([]string{"--path", root, "--include-untracked=false"}, &trackedStdout, &trackedStderr); exitCode != 0 {
+		t.Fatalf("tracked-only scan exit=%d stdout=%s stderr=%s", exitCode, trackedStdout.String(), trackedStderr.String())
+	}
+	if !strings.Contains(trackedStdout.String(), "findings=0") {
+		t.Fatalf("tracked-only output=%q", trackedStdout.String())
+	}
+
+	var allStdout, allStderr bytes.Buffer
+	if exitCode := run([]string{"--path", root, "--include-untracked=true"}, &allStdout, &allStderr); exitCode != 1 {
+		t.Fatalf("untracked scan exit=%d stdout=%s stderr=%s", exitCode, allStdout.String(), allStderr.String())
+	}
+	if !strings.Contains(allStdout.String(), "untracked.env:1 assignment-secret") ||
+		strings.Contains(allStdout.String(), unsafeValue) {
+		t.Fatalf("untracked finding output=%q", allStdout.String())
+	}
+}
+
+func TestScanGitHistoryFindsRemovedSecretWithoutEchoingValue(t *testing.T) {
+	root := newGitRepository(t)
+	unsafeValue := "DETECTION_SENTINEL_HISTORY_TOKEN_1234567890"
+	writeGitFixture(t, root, "removed.env", "api_token="+unsafeValue+"\n")
+	gitCommand(t, root, "add", "removed.env")
+	gitCommand(t, root, "commit", "-m", "add historical fixture")
+	if err := os.Remove(filepath.Join(root, "removed.env")); err != nil {
+		t.Fatalf("remove historical fixture: %v", err)
+	}
+	writeGitFixture(t, root, "current.txt", "safe current fixture\n")
+	gitCommand(t, root, "add", "-A")
+	gitCommand(t, root, "commit", "-m", "remove historical fixture")
+
+	current, err := Scan(root, ScanOptions{UseIgnoreFile: true})
+	if err != nil || len(current) != 0 {
+		t.Fatalf("current tree findings=%#v error=%v", current, err)
+	}
+	history, err := ScanGitHistory(root, ScanOptions{UseIgnoreFile: true})
+	if err != nil {
+		t.Fatalf("scan Git history: %v", err)
+	}
+	if len(history) != 1 || history[0].RuleID != "assignment-secret" ||
+		!strings.Contains(history[0].Path, "removed.env") {
+		t.Fatalf("history findings=%#v", history)
+	}
+	if strings.Contains(history[0].String(), unsafeValue) {
+		t.Fatalf("history finding echoed secret: %s", history[0].String())
+	}
+
+	var stdout, stderr bytes.Buffer
+	if exitCode := run([]string{"--path", root, "--git-history"}, &stdout, &stderr); exitCode != 1 {
+		t.Fatalf("history CLI exit=%d stdout=%s stderr=%s", exitCode, stdout.String(), stderr.String())
 	}
 }
 
@@ -186,4 +274,32 @@ func uniqueStrings(values []string) []string {
 		}
 	}
 	return result
+}
+
+func newGitRepository(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	gitCommand(t, root, "init", "--quiet")
+	gitCommand(t, root, "config", "user.email", "fixture@example.invalid")
+	gitCommand(t, root, "config", "user.name", "Fixture Test")
+	return root
+}
+
+func writeGitFixture(t *testing.T, root, relative, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create Git fixture directory: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write Git fixture: %v", err)
+	}
+}
+
+func gitCommand(t *testing.T, root string, arguments ...string) {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", root}, arguments...)...)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v output=%s", arguments, err, output)
+	}
 }

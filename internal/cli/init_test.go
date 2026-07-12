@@ -2,11 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
 )
 
 func TestInitCreatesRestrictedStateWithoutEchoingToken(t *testing.T) {
@@ -84,5 +88,110 @@ func TestInitCreatesRestrictedStateWithoutEchoingToken(t *testing.T) {
 	}
 	if strings.TrimSpace(string(repeatedToken)) != firstToken {
 		t.Fatal("repeated init replaced the API token")
+	}
+}
+
+func TestInitFixtureBootstrapsRunnableProfilesIdempotently(t *testing.T) {
+	dataDirectory := filepath.Join(t.TempDir(), "keypool")
+	first := executeCLI(t, dataDirectory, "init", "--non-interactive", "--fixture")
+	executeCLI(t, dataDirectory, "profile", "set-default", "fixture-github")
+	second := executeCLI(t, dataDirectory, "init", "--non-interactive", "--fixture")
+	var firstResult, secondResult struct {
+		FixtureProfiles []string `json:"fixtureProfiles"`
+	}
+	if err := json.Unmarshal(first.stdout, &firstResult); err != nil {
+		t.Fatalf("decode first fixture init: %v output=%s", err, first.stdout)
+	}
+	if err := json.Unmarshal(second.stdout, &secondResult); err != nil {
+		t.Fatalf("decode repeated fixture init: %v output=%s", err, second.stdout)
+	}
+	wantProfiles := []string{"fixture-github", "fixture-github-production", "fixture-mail"}
+	if !reflect.DeepEqual(firstResult.FixtureProfiles, wantProfiles) ||
+		!reflect.DeepEqual(secondResult.FixtureProfiles, wantProfiles) {
+		t.Fatalf("fixture profiles first=%v second=%v", firstResult.FixtureProfiles, secondResult.FixtureProfiles)
+	}
+
+	databaseHandle, err := database.Open(
+		context.Background(),
+		filepath.Join(dataDirectory, "keypool.db"),
+		database.Options{},
+	)
+	if err != nil {
+		t.Fatalf("open fixture bootstrap database: %v", err)
+	}
+	defer databaseHandle.Close()
+	var defaultProfile string
+	if err := databaseHandle.QueryRow("SELECT profile_name FROM default_profile_pointer WHERE singleton = 1").Scan(&defaultProfile); err != nil {
+		t.Fatalf("load repeated fixture default: %v", err)
+	}
+	if defaultProfile != "fixture-github" {
+		t.Fatalf("repeated fixture init replaced default profile with %q", defaultProfile)
+	}
+	for table, want := range map[string]int{
+		"connectors":        1,
+		"sites":             2,
+		"profile_revisions": 3,
+		"resources":         1,
+	} {
+		var count int
+		if err := databaseHandle.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+			t.Fatalf("count fixture %s: %v", table, err)
+		}
+		if count != want {
+			t.Fatalf("fixture %s count=%d want %d", table, count, want)
+		}
+	}
+	var resourceState, materialReference string
+	if err := databaseHandle.QueryRow(`
+		SELECT state, material_ref
+		FROM resources
+		WHERE id = 'fixture-github-session-bootstrap'`,
+	).Scan(&resourceState, &materialReference); err != nil {
+		t.Fatalf("load fixture GitHub session: %v", err)
+	}
+	if resourceState != "active" {
+		t.Fatalf("fixture GitHub session state=%q", resourceState)
+	}
+	materialPath := readFileReference(t, materialReference)
+	if info, err := os.Stat(materialPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("fixture session material mode info=%v error=%v", info, err)
+	}
+
+	for _, testCase := range []struct {
+		profile  string
+		protocol string
+		jobType  string
+	}{
+		{profile: "fixture-mail", protocol: "mail-register", jobType: "site.register"},
+		{profile: "fixture-github-production", protocol: "gh-session", jobType: "github.session.produce"},
+		{profile: "fixture-github", protocol: "gh-session", jobType: "site.oauth.consume"},
+	} {
+		result := executeCLI(t, dataDirectory, "run", "--profile", testCase.profile)
+		var run map[string]any
+		if err := json.Unmarshal(result.stdout, &run); err != nil {
+			t.Fatalf("decode %s run: %v output=%s", testCase.profile, err, result.stdout)
+		}
+		if run["protocol"] != testCase.protocol || run["jobType"] != testCase.jobType || run["state"] != "queued" {
+			t.Fatalf("%s run=%#v", testCase.profile, run)
+		}
+	}
+
+	databaseBytes, err := os.ReadFile(filepath.Join(dataDirectory, "keypool.db"))
+	if err != nil {
+		t.Fatalf("read fixture bootstrap database: %v", err)
+	}
+	allOutput := append(append([]byte(nil), first.stdout...), second.stdout...)
+	allOutput = append(allOutput, first.stderr...)
+	allOutput = append(allOutput, second.stderr...)
+	for _, value := range []string{
+		"fixture.user@recipient.invalid",
+		"fixture-account-value",
+		"fixture-github-password",
+		"fixture-upstream-key",
+		"fixture-session-material",
+	} {
+		if bytes.Contains(databaseBytes, []byte(value)) || bytes.Contains(allOutput, []byte(value)) {
+			t.Fatalf("fixture runtime value %q leaked into SQLite or command output", value)
+		}
 	}
 }
