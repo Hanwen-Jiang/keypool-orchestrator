@@ -3,7 +3,7 @@
   "connectorId": "sink-custom-http",
   "kind": "sink",
   "version": "1.0.0",
-  "implementation": { "type": "http", "endpoint": "https://custom-sink.invalid" },
+  "implementation": { "type": "http", "driver": "custom-http", "endpoint": "https://custom-sink.invalid" },
   "capabilities": ["sink.health", "sink.upsert-credential"],
   "taskTypes": [],
   "configSchema": {

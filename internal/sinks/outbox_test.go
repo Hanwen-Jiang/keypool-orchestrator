@@ -121,6 +121,65 @@ func TestDeliveryLookupPreventsDuplicateRemoteUpsert(t *testing.T) {
 	}
 }
 
+func TestDeliveryResolverFailureIsPersistedAfterClaim(t *testing.T) {
+	outbox, databaseHandle, _ := openOutboxTest(t)
+	credential := fixtureCredential()
+	credential.SourceJobID = "job-fixture"
+	credential.SourceAttemptID = "attempt-fixture"
+	credential.ProfileRevisionID = "profile-fixture"
+	seedOutboxProvenance(t, databaseHandle, credential)
+	_, deliveries, err := outbox.Enqueue(context.Background(), credential, fixtureDeliveries()[:1])
+	if err != nil {
+		t.Fatalf("enqueue resolver failure fixture: %v", err)
+	}
+	resolverCalls := 0
+	_, err = outbox.DeliverWithResolver(
+		context.Background(),
+		deliveries[0].ID,
+		func(_ context.Context, delivery Delivery) (Sink, error) {
+			resolverCalls++
+			if delivery.Credential.ProfileRevisionID != credential.ProfileRevisionID ||
+				delivery.Credential.SourceJobID != credential.SourceJobID {
+				t.Fatalf("resolver delivery provenance=%#v", delivery.Credential)
+			}
+			return nil, &workflow.TypedError{
+				Category: workflow.ErrorInvalidConfig,
+				Message:  "fixture sink configuration is invalid",
+			}
+		},
+	)
+	if !errors.Is(err, ErrDeliveryFailed) || resolverCalls != 1 {
+		t.Fatalf("resolver failure error=%v calls=%d", err, resolverCalls)
+	}
+	failed := loadDeliveryForTest(t, databaseHandle, deliveries[0].ID)
+	if failed.State != DeliveryStateDead || failed.AttemptCount != 1 ||
+		failed.LastErrorCategory != workflow.ErrorInvalidConfig {
+		t.Fatalf("persisted resolver failure=%#v", failed)
+	}
+}
+
+func TestDeliveryCancellationIsRetryable(t *testing.T) {
+	outbox, databaseHandle, _ := openOutboxTest(t)
+	_, deliveries, err := outbox.Enqueue(
+		context.Background(), fixtureCredential(), fixtureDeliveries()[:1],
+	)
+	if err != nil {
+		t.Fatalf("enqueue cancellation fixture: %v", err)
+	}
+	_, err = outbox.DeliverWithResolver(
+		context.Background(), deliveries[0].ID,
+		func(context.Context, Delivery) (Sink, error) { return nil, context.Canceled },
+	)
+	if !errors.Is(err, ErrDeliveryFailed) {
+		t.Fatalf("cancelled delivery error=%v", err)
+	}
+	failed := loadDeliveryForTest(t, databaseHandle, deliveries[0].ID)
+	if failed.State != DeliveryStateRetryWait || failed.AttemptCount != 1 ||
+		failed.LastErrorCategory != workflow.ErrorTransientNetwork || failed.NextAttemptAt == "" {
+		t.Fatalf("cancelled delivery state=%#v", failed)
+	}
+}
+
 func TestRecoverDeliveringRowsSchedulesIndependentRetry(t *testing.T) {
 	outbox, databaseHandle, _ := openOutboxTest(t)
 	_, deliveries, err := outbox.Enqueue(context.Background(), fixtureCredential(), fixtureDeliveries()[:1])
@@ -174,6 +233,30 @@ func openOutboxTest(t *testing.T) (*Outbox, *sql.DB, *outboxClock) {
 		RetryDelay:  time.Minute,
 		MaxAttempts: 3,
 	}), databaseHandle, clock
+}
+
+func seedOutboxProvenance(t *testing.T, databaseHandle *sql.DB, credential CredentialRecord) {
+	t.Helper()
+	now := outboxTestTime.Format(time.RFC3339Nano)
+	mustOutboxExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES (?, 'fixture', 'v1', '{}', ?, ?)`,
+		credential.ProfileRevisionID, strings.Repeat("d", 64), now,
+	)
+	mustOutboxExec(t, databaseHandle, `
+		INSERT INTO jobs
+			(id, idempotency_key, protocol, job_type, profile_revision_id, state,
+			 resolved_config_json, created_at, updated_at)
+		VALUES (?, ?, 'mail-register', 'acquire', ?, 'delivery_pending', '{}', ?, ?)`,
+		credential.SourceJobID, strings.Repeat("e", 64), credential.ProfileRevisionID, now, now,
+	)
+	mustOutboxExec(t, databaseHandle, `
+		INSERT INTO attempts
+			(id, job_id, attempt_number, state, created_at, started_at, finished_at)
+		VALUES (?, ?, 1, 'succeeded', ?, ?, ?)`,
+		credential.SourceAttemptID, credential.SourceJobID, now, now, now,
+	)
 }
 
 func fixtureCredential() CredentialRecord {

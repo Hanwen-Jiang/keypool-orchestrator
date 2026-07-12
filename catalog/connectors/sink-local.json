@@ -3,7 +3,7 @@
   "connectorId": "sink-local",
   "kind": "sink",
   "version": "1.0.0",
-  "implementation": { "type": "go" },
+  "implementation": { "type": "go", "driver": "local" },
   "capabilities": ["sink.health", "sink.upsert-credential"],
   "taskTypes": [],
   "configSchema": {

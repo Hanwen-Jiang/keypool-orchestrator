@@ -40,6 +40,7 @@
       "required": ["type"],
       "properties": {
         "type": { "enum": ["go", "node", "python", "http"] },
+        "driver": { "enum": ["local", "sub2api", "custom-http"] },
         "workerId": { "type": "string", "minLength": 2, "maxLength": 128 },
         "command": {
           "type": "array",
@@ -62,6 +63,24 @@
             "required": ["type"]
           },
           "then": { "required": ["endpoint"] }
+        },
+        {
+          "if": {
+            "properties": { "driver": { "const": "local" } },
+            "required": ["driver"]
+          },
+          "then": {
+            "properties": { "type": { "const": "go" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "driver": { "enum": ["sub2api", "custom-http"] } },
+            "required": ["driver"]
+          },
+          "then": {
+            "properties": { "type": { "const": "http" } }
+          }
         }
       ]
     },
@@ -100,5 +119,23 @@
         "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 300000 }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "const": "sink" } },
+        "required": ["kind"]
+      },
+      "then": {
+        "properties": {
+          "implementation": { "required": ["driver"] }
+        }
+      },
+      "else": {
+        "properties": {
+          "implementation": { "not": { "required": ["driver"] } }
+        }
+      }
+    }
+  ]
 }

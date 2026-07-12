@@ -3,7 +3,7 @@
   "connectorId": "sink-sub2api",
   "kind": "sink",
   "version": "1.0.0",
-  "implementation": { "type": "http", "endpoint": "https://panel.invalid" },
+  "implementation": { "type": "http", "driver": "sub2api", "endpoint": "https://panel.invalid" },
   "capabilities": ["sink.health", "sink.discover-options", "sink.lookup-idempotency", "sink.upsert-credential"],
   "taskTypes": [],
   "configSchema": {

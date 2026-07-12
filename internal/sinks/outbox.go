@@ -164,6 +164,21 @@ func (outbox *Outbox) Deliver(ctx context.Context, deliveryID string, sink Sink)
 	if sink == nil {
 		return Delivery{}, fmt.Errorf("sink implementation is required")
 	}
+	return outbox.DeliverWithResolver(
+		ctx,
+		deliveryID,
+		func(context.Context, Delivery) (Sink, error) { return sink, nil },
+	)
+}
+
+func (outbox *Outbox) DeliverWithResolver(
+	ctx context.Context,
+	deliveryID string,
+	resolver func(context.Context, Delivery) (Sink, error),
+) (Delivery, error) {
+	if resolver == nil {
+		return Delivery{}, fmt.Errorf("sink delivery resolver is required")
+	}
 	delivery, err := loadDelivery(ctx, outbox.database, deliveryID)
 	if err != nil {
 		return Delivery{}, err
@@ -228,6 +243,16 @@ func (outbox *Outbox) Deliver(ctx context.Context, deliveryID string, sink Sink)
 	}
 	delivery.Credential = credential
 
+	sink, sinkErr := resolver(ctx, delivery)
+	if sinkErr == nil && sink == nil {
+		sinkErr = &workflow.TypedError{
+			Category: workflow.ErrorFatal,
+			Message:  "sink resolver returned no implementation",
+		}
+	}
+	if sinkErr != nil {
+		return outbox.recordFailure(ctx, delivery, sinkErr)
+	}
 	exists, sinkErr := sink.LookupByIdempotencyKey(ctx, delivery.IdempotencyKey)
 	if sinkErr == nil && !exists {
 		sinkErr = sink.UpsertCredential(ctx, delivery)
@@ -327,7 +352,9 @@ func (outbox *Outbox) recordFailure(
 ) (Delivery, error) {
 	category := workflow.ErrorFatal
 	var typedError *workflow.TypedError
-	if errors.As(sinkErr, &typedError) && typedError.Category.Valid() {
+	if errors.Is(sinkErr, context.Canceled) || errors.Is(sinkErr, context.DeadlineExceeded) {
+		category = workflow.ErrorTransientNetwork
+	} else if errors.As(sinkErr, &typedError) && typedError.Category.Valid() {
 		category = typedError.Category
 	}
 	state := DeliveryStateDead

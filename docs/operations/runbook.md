@@ -41,10 +41,14 @@ cannot be resumed.
 
 ## Outbox operations
 
-Delivery failures leave the acquired credential committed and the job in a
-resumable delivery state. The daemon retries due deliveries independently; do
-not rerun registration to repair a sink outage. Verify sink health and remote
-idempotency lookup before changing delivery state.
+Delivery failures leave the acquired credential committed. Transient failures
+leave the job in `delivery_pending` and the delivery in `retry_wait`; the daemon
+keeps polling and retries due deliveries independently. Permanent malformed or
+unsupported sink configuration records `dead` and moves the job to `failed`
+after other independent deliveries are attempted. Do not rerun registration to
+repair a sink outage. Verify the exact profile revision, selected sink
+manifest, secret references, sink health, and remote idempotency lookup before
+changing configuration.
 
 ## Graceful shutdown
 

@@ -274,7 +274,11 @@ func (runner *countingRunner) Calls() int {
 
 type sinkResolver map[string]sinks.Sink
 
-func (resolver sinkResolver) Resolve(sinkID string) (sinks.Sink, error) {
+func (resolver sinkResolver) Resolve(
+	_ context.Context,
+	sinkID string,
+	_ string,
+) (sinks.Sink, error) {
 	sink, exists := resolver[sinkID]
 	if !exists {
 		return nil, errors.New("e2e sink is not configured")

@@ -25,12 +25,10 @@ and the SQLite database. The system document contains only:
 | `--fixture-root` | pipeline | Sanitized fixture root |
 | `--github-worker` | pipeline | Absolute executable worker path |
 | `--compatibility-worker` | pipeline | Absolute executable worker path |
-| `--local-sink-id` | pipeline | Comma-separated local sink allowlist |
-| `--local-sink-root` | pipeline | Owner-only local delivery directory |
 | `--poll-interval` | no | Queued-job polling interval, default `500ms` |
 | `--recover-only` | no | Recover persisted state and exit |
 
-All seven pipeline values must be configured together. Both workers must pass
+All five pipeline values must be configured together. Both workers must pass
 `initialize` and `health` before `poold` reports ready.
 
 ## Secret references
@@ -127,6 +125,42 @@ checkpoint, run config, and profile history unchanged. Authenticated REST and
 MCP resume operations return a conflict for runs that require this interactive
 repair.
 
+## Production sink resolution
+
+Every outbox delivery is resolved with its own `sinkId` and the producing
+job's immutable `profileRevisionId`. The exact revision must list that ID in
+`sinks.selected` and contain its configuration under `sinks.<instance-key>`.
+The installed connector row must have matching identity/version metadata and a
+schema-valid sink manifest.
+
+Sink manifests use one closed `implementation.driver` value:
+
+| Driver | Implementation | Connection fields consumed by the resolver |
+| --- | --- | --- |
+| `local` | `go` | Absolute `directory` |
+| `sub2api` | `http` | `base_url`, `admin_key_ref` |
+| `custom-http` | `http` | `endpoint`, optional `auth_ref` |
+
+Multiple Sub2API or custom instances use distinct connector IDs and profile
+subtrees while retaining the same driver. Unknown drivers, unselected sinks,
+identity/version mismatches, schema violations, relative local paths, and
+malformed references fail closed. `encryption_key_ref` remains reserved;
+production resolution returns `unsupported_capability` until encrypted local
+storage is implemented rather than silently ignoring it.
+
+The resolver consumes connection fields only. The immutable outbox row owns
+the delivery mapping selected by the acquisition pipeline. Remote admin/auth
+references and the upstream credential are resolved separately for each HTTP
+request, with a 10-second ceiling, a 1 MiB response limit, and redirects
+disabled. Resolved values are never cached in the resolver or persisted.
+
+Resolution occurs after the delivery row is claimed. Malformed or unsupported
+configuration records a permanent `dead` delivery and transitions the job to
+`failed` after other independent deliveries have been attempted. HTTP 5xx,
+transport failures, cancellation, and deadline expiry use `transient_network`
+plus `retry_wait`; the daemon keeps polling and retries only the outbox
+delivery without rerunning acquisition.
+
 ## Mail-register profile
 
 `mailRegister` fields are:
@@ -178,7 +212,9 @@ The canonical fields are defined by
 `contracts/schemas/v1/connector-manifest.schema.json`. Every manifest declares
 `schemaVersion`, `connectorId`, `kind`, `version`, `implementation`,
 `capabilities`, `configSchema`, `secretFields`, and `healthCheck`. Optional task
-schemas describe worker-backed capabilities.
+schemas describe worker-backed capabilities. Sink manifests additionally
+require the closed driver/type pair documented above; non-sink manifests may
+not declare a sink driver.
 
 Built-in configuration fields are declared under `catalog/connectors`. They
 cover LLM protocol/base URL/model/headers/timeout/key reference; mail address

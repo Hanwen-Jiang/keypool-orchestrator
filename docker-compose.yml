@@ -15,7 +15,6 @@
         "KEYPOOL_DATA_DIR": "/var/lib/keypool",
         "KEYPOOL_GITHUB_WORKER_COMMAND": "/usr/local/bin/worker-entrypoint-github",
         "KEYPOOL_LISTEN_ADDRESS": "0.0.0.0:8080",
-        "KEYPOOL_LOCAL_SINK_IDS": "sink-local",
         "KEYPOOL_REPOSITORY_ROOT": "/app/repository",
         "KEYPOOL_RUN_DIR": "/var/run/keypool"
       },

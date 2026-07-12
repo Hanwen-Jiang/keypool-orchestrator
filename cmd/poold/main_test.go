@@ -561,21 +561,38 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = databaseHandle.Close() })
 	now := time.Now().UTC()
+	localSinkManifest, err := catalogdata.Connector("sink-local")
+	if err != nil {
+		t.Fatalf("load poold local sink manifest: %v", err)
+	}
+	localSinkManifestJSON, err := json.Marshal(localSinkManifest)
+	if err != nil {
+		t.Fatalf("encode poold local sink manifest: %v", err)
+	}
 	if _, err := databaseHandle.ExecContext(context.Background(), `
 		INSERT INTO sites(id, current_version, manifest_json, created_at, updated_at)
-		VALUES ('fixture-new-api', '1.0.0', '{}', ?, ?);
-		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
-		VALUES ('sink-local', 'sink', '1.0.0', '{}', ?, ?);`,
-		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+		VALUES ('fixture-new-api', '1.0.0', '{}', ?, ?)`,
 		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
 	); err != nil {
-		t.Fatalf("seed poold worker registry: %v", err)
+		t.Fatalf("seed poold worker site: %v", err)
 	}
+	if _, err := databaseHandle.ExecContext(context.Background(), `
+		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
+		VALUES ('sink-local', 'sink', '1.0.0', ?, ?, ?)`,
+		string(localSinkManifestJSON), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+	); err != nil {
+		t.Fatalf("seed poold worker sink: %v", err)
+	}
+	localSinkDirectory := filepath.Join(root, "local-sink")
 	profileService := profiles.NewService(
 		profiles.NewRepository(databaseHandle), profiles.ServiceOptions{Now: func() time.Time { return now }},
 	)
 	revision, err := profileService.CreateRevision(context.Background(), "poold-mail", "v1", map[string]any{
 		"protocol": "mail-register",
+		"sinks": map[string]any{
+			"selected":   []any{"sink-local"},
+			"sink-local": map[string]any{"directory": localSinkDirectory},
+		},
 		"mailRegister": map[string]any{
 			"mailboxResourceId": "mailbox-poold-fixture",
 			"sourceIdentityRef": "identity-poold-fixture",
@@ -618,8 +635,6 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 			"--fixture-root", filepath.Join(repositoryRoot, "testdata", "fixtures"),
 			"--github-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-github.sh"),
 			"--compatibility-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
-			"--local-sink-id", "sink-local",
-			"--local-sink-root", filepath.Join(root, "local-sink"),
 			"--poll-interval", "10ms",
 		}, &stdout, &stderr)
 	}()
@@ -656,7 +671,7 @@ func TestRunSupervisesConfiguredCompatibilityWorkerAndLocalSink(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("poold worker supervision ignored cancellation")
 	}
-	records, err := filepath.Glob(filepath.Join(root, "local-sink", "records", "*.json"))
+	records, err := filepath.Glob(filepath.Join(localSinkDirectory, "records", "*.json"))
 	if err != nil || len(records) != 1 {
 		t.Fatalf("poold local sink records=%v error=%v", records, err)
 	}
@@ -720,8 +735,6 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 			"--fixture-root", filepath.Join(repositoryRoot, "testdata", "fixtures"),
 			"--github-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-github.sh"),
 			"--compatibility-worker", filepath.Join(repositoryRoot, "scripts", "worker-entrypoint-compatibility.sh"),
-			"--local-sink-id", "sink-local",
-			"--local-sink-root", filepath.Join(root, "local-sink"),
 			"--poll-interval", "10ms",
 		}, &stdout, &stderr)
 	}()
@@ -773,7 +786,7 @@ func TestRunProcessesFixtureBootstrapProfilesThroughOneOutbox(t *testing.T) {
 			t.Fatalf("fixture bootstrap %s count=%d want %d", table, count, want)
 		}
 	}
-	records, err := filepath.Glob(filepath.Join(root, "local-sink", "records", "*.json"))
+	records, err := filepath.Glob(filepath.Join(dataDirectory, "local-sink", "records", "*.json"))
 	if err != nil || len(records) != 2 {
 		t.Fatalf("fixture bootstrap local records=%v error=%v", records, err)
 	}

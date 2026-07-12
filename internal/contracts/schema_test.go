@@ -163,6 +163,56 @@ func TestSiteManifestOptionDiscoveryUsesClosedAuthenticatedAdapters(t *testing.T
 	}
 }
 
+func TestSinkConnectorManifestRequiresClosedDriver(t *testing.T) {
+	schema := compileSchema(t, "connector-manifest")
+	base := readExample(t, "valid", "connector-manifest").(map[string]any)
+	implementation := base["implementation"].(map[string]any)
+
+	delete(implementation, "driver")
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("sink connector without a driver accepted")
+	}
+
+	for _, driver := range []string{"local", "sub2api", "custom-http"} {
+		implementation["driver"] = driver
+		if driver == "local" {
+			implementation["type"] = "go"
+			delete(implementation, "endpoint")
+		} else {
+			implementation["type"] = "http"
+			implementation["endpoint"] = "https://sink.invalid"
+		}
+		if err := schema.Validate(base); err != nil {
+			t.Errorf("sink connector driver %q rejected: %v", driver, err)
+		}
+	}
+
+	implementation["driver"] = "manifest-selected-code"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("unknown sink connector driver accepted")
+	}
+
+	implementation["driver"] = "local"
+	implementation["type"] = "http"
+	implementation["endpoint"] = "https://sink.invalid"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("local sink with HTTP implementation accepted")
+	}
+
+	implementation["driver"] = "sub2api"
+	implementation["type"] = "go"
+	delete(implementation, "endpoint")
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("Sub2API sink with Go implementation accepted")
+	}
+
+	implementation["driver"] = "local"
+	base["kind"] = "proxy"
+	if err := schema.Validate(base); err == nil {
+		t.Fatal("non-sink connector with a sink driver accepted")
+	}
+}
+
 func TestLoadV1RejectsUnknownSchema(t *testing.T) {
 	if _, err := LoadV1("unknown-contract"); err == nil {
 		t.Fatal("unknown schema accepted")

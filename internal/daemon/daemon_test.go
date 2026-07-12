@@ -99,6 +99,125 @@ func TestOutboxRetryDoesNotRerunWorker(t *testing.T) {
 	assertDaemonTableCount(t, databaseHandle, "sink_deliveries", 1)
 }
 
+func TestTransientSinkFailureDoesNotBlockIndependentDelivery(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO connectors(id, kind, current_version, manifest_json, created_at, updated_at)
+		VALUES ('sink-secondary', 'sink', '1.0.0', '{}', ?, ?)`,
+		daemonTestTime.Format(time.RFC3339Nano), daemonTestTime.Format(time.RFC3339Nano),
+	)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("6", 64))
+	runner := &fakeRunner{result: &AcquisitionResult{
+		Credential: sinks.CredentialRecord{
+			ID: "credential-multi-sink", DedupeKey: strings.Repeat("7", 64),
+			SiteID: "site-fixture", Protocol: "mail-register", Platform: "openai",
+			APIBaseURL: "https://api.site.invalid", SecretRef: "env://EXAMPLE_UPSTREAM_KEY",
+			Payload: map[string]any{}, SourceIdentityRef: "identity-multi-sink",
+		},
+		Deliveries: []sinks.DeliveryInput{
+			{
+				ID: "delivery-primary-transient", SinkID: "sink-fixture",
+				Mapping: map[string]any{}, IdempotencyKey: strings.Repeat("8", 64),
+			},
+			{
+				ID: "delivery-secondary-independent", SinkID: "sink-secondary",
+				Mapping: map[string]any{}, IdempotencyKey: strings.Repeat("9", 64),
+			},
+		},
+	}}
+	primary := &daemonSink{failuresRemaining: 1}
+	secondary := &daemonSink{}
+	options := Options{
+		Runner: runner,
+		SinkResolver: staticSinkResolver{
+			"sink-fixture": primary, "sink-secondary": secondary,
+		},
+		Now: clock.Now, RetryDelay: time.Minute, MaxDeliveryAttempts: 3,
+	}
+	first := New(databaseHandle, options)
+
+	if err := first.RunJob(context.Background(), job.ID); !errors.Is(err, sinks.ErrDeliveryFailed) {
+		t.Fatalf("first multi-sink delivery error=%v", err)
+	}
+	if primary.UpsertCalls() != 1 || secondary.UpsertCalls() != 1 {
+		t.Fatalf("first multi-sink calls primary=%d secondary=%d", primary.UpsertCalls(), secondary.UpsertCalls())
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateDeliveryPending)
+
+	clock.Advance(time.Minute)
+	restarted := New(databaseHandle, options)
+	if _, err := restarted.Recover(context.Background()); err != nil {
+		t.Fatalf("recover multi-sink daemon: %v", err)
+	}
+	if err := restarted.RunJob(context.Background(), job.ID); err != nil {
+		t.Fatalf("retry primary delivery after restart: %v", err)
+	}
+	if runner.Calls() != 1 || primary.UpsertCalls() != 2 || secondary.UpsertCalls() != 1 {
+		t.Fatalf(
+			"multi-sink retry runner=%d primary=%d secondary=%d",
+			runner.Calls(), primary.UpsertCalls(), secondary.UpsertCalls(),
+		)
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateSucceeded)
+}
+
+func TestDeliveryRejectsCredentialProfileRevisionMismatchBeforeSinkResolution(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	ctx := context.Background()
+	mustDaemonExec(t, databaseHandle, `
+		INSERT INTO profile_revisions
+			(id, profile_name, schema_version, config_json, content_sha256, created_at)
+		VALUES ('profile-revision-other', 'other', 'v1', '{}', ?, ?)`,
+		strings.Repeat("1", 64), daemonTestTime.Format(time.RFC3339Nano),
+	)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("2", 64))
+	attempt, err := jobService.StartAttempt(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("start profile mismatch attempt: %v", err)
+	}
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StatePreflight)
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StateRunning)
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StateNormalizing)
+	job = transitionDaemonJob(t, jobService, job, attempt.ID, workflow.StateDeliveryPending)
+	outbox := sinks.NewOutbox(databaseHandle, sinks.OutboxOptions{Now: clock.Now})
+	_, deliveries, err := outbox.Enqueue(ctx, sinks.CredentialRecord{
+		ID: "credential-profile-mismatch", DedupeKey: strings.Repeat("3", 64),
+		SiteID: "site-fixture", Protocol: "mail-register", Platform: "openai",
+		APIBaseURL: "https://api.site.invalid", SecretRef: "env://EXAMPLE_UPSTREAM_KEY",
+		Payload: map[string]any{}, SourceIdentityRef: "identity-profile-mismatch",
+		SourceJobID: job.ID, SourceAttemptID: attempt.ID, ProfileRevisionID: "profile-revision-other",
+	}, []sinks.DeliveryInput{{
+		ID: "delivery-profile-mismatch", SinkID: "sink-fixture",
+		Mapping: map[string]any{}, IdempotencyKey: strings.Repeat("4", 64),
+	}})
+	if err != nil {
+		t.Fatalf("enqueue profile mismatch delivery: %v", err)
+	}
+	resolver := &countingDaemonSinkResolver{sink: &daemonSink{}}
+	controller := New(databaseHandle, Options{
+		SinkResolver: resolver, Now: clock.Now, MaxDeliveryAttempts: 3,
+	})
+
+	if err := controller.RunJob(ctx, job.ID); !errors.Is(err, sinks.ErrDeliveryFailed) {
+		t.Fatalf("profile mismatch delivery error=%v", err)
+	}
+	if resolver.calls != 0 {
+		t.Fatalf("profile mismatch invoked sink resolver %d times", resolver.calls)
+	}
+	var state, category string
+	if err := databaseHandle.QueryRow(`
+		SELECT state, last_error_category FROM sink_deliveries WHERE id = ?`, deliveries[0].ID,
+	).Scan(&state, &category); err != nil {
+		t.Fatalf("load profile mismatch delivery: %v", err)
+	}
+	if state != string(sinks.DeliveryStateDead) || category != string(workflow.ErrorInvalidConfig) {
+		t.Fatalf("profile mismatch delivery state=%s category=%s", state, category)
+	}
+	assertDaemonJobState(t, databaseHandle, job.ID, workflow.StateFailed)
+}
+
 func TestPreflightStaleOptionPausesBeforeRunnerMutation(t *testing.T) {
 	databaseHandle, clock := openDaemonTestDatabase(t)
 	ctx := context.Background()
@@ -243,6 +362,57 @@ func TestServePollsQueuedJobsUntilContextCancellation(t *testing.T) {
 	}
 }
 
+func TestServeKeepsPollingAfterTransientDeliveryFailure(t *testing.T) {
+	databaseHandle, clock := openDaemonTestDatabase(t)
+	jobService := jobs.NewService(databaseHandle, jobs.ServiceOptions{Now: clock.Now})
+	job := createDaemonTestJob(t, jobService, strings.Repeat("5", 64))
+	runner := &fakeRunner{}
+	sink := &daemonSink{failuresRemaining: 1}
+	controller := New(databaseHandle, Options{
+		Runner: runner, SinkResolver: staticSinkResolver{"sink-fixture": sink},
+		RetryDelay: 10 * time.Millisecond, MaxDeliveryAttempts: 3,
+		PollInterval: 5 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- controller.Serve(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		current, err := jobService.GetJob(context.Background(), job.ID)
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatalf("load transient polling job: %v", err)
+		}
+		if current.State == workflow.StateSucceeded {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("daemon stopped after transient delivery failure: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("transient delivery did not retry; state=%s", current.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stop transient polling daemon: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("transient polling daemon ignored cancellation")
+	}
+	if runner.Calls() != 1 || sink.UpsertCalls() != 2 {
+		t.Fatalf("transient polling runner=%d sink=%d", runner.Calls(), sink.UpsertCalls())
+	}
+}
+
 func openDaemonTestDatabase(t *testing.T) (*sql.DB, *daemonClock) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "daemon.db")
@@ -360,8 +530,9 @@ func (clock *daemonClock) Advance(duration time.Duration) {
 }
 
 type fakeRunner struct {
-	mutex sync.Mutex
-	calls int
+	mutex  sync.Mutex
+	calls  int
+	result *AcquisitionResult
 }
 
 type fakePreflightValidator struct {
@@ -381,6 +552,9 @@ func (runner *fakeRunner) Run(_ context.Context, job jobs.Job, attempt jobs.Atte
 	runner.mutex.Lock()
 	runner.calls++
 	runner.mutex.Unlock()
+	if runner.result != nil {
+		return *runner.result, nil
+	}
 	return AcquisitionResult{
 		Credential: sinks.CredentialRecord{
 			ID:                "credential-" + job.ID,
@@ -410,12 +584,30 @@ func (runner *fakeRunner) Calls() int {
 
 type staticSinkResolver map[string]sinks.Sink
 
-func (resolver staticSinkResolver) Resolve(sinkID string) (sinks.Sink, error) {
+func (resolver staticSinkResolver) Resolve(
+	_ context.Context,
+	sinkID string,
+	_ string,
+) (sinks.Sink, error) {
 	sink, exists := resolver[sinkID]
 	if !exists {
 		return nil, errors.New("fixture sink missing")
 	}
 	return sink, nil
+}
+
+type countingDaemonSinkResolver struct {
+	sink  sinks.Sink
+	calls int
+}
+
+func (resolver *countingDaemonSinkResolver) Resolve(
+	_ context.Context,
+	_ string,
+	_ string,
+) (sinks.Sink, error) {
+	resolver.calls++
+	return resolver.sink, nil
 }
 
 type daemonSink struct {

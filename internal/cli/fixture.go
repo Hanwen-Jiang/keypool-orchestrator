@@ -21,9 +21,9 @@ const fixtureSinkManifestJSON = `{
   "connectorId":"sink-local",
   "kind":"sink",
   "version":"1.0.0",
-  "implementation":{"type":"go"},
+  "implementation":{"type":"go","driver":"local"},
   "capabilities":["sink.health","sink.upsert-credential"],
-  "configSchema":{"type":"object"},
+  "configSchema":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string"}}},
   "secretFields":[],
   "healthCheck":{"taskType":"sink.health","timeoutMs":5000}
 }`
@@ -64,7 +64,7 @@ func (app *application) bootstrapFixtures(
 	if err := installFixtureRegistry(ctx, databaseHandle, now); err != nil {
 		return nil, err
 	}
-	definitions := fixtureProfileDefinitions(references)
+	definitions := fixtureProfileDefinitions(references, filepath.Join(dataDirectory, "local-sink"))
 	repository := profiles.NewRepository(databaseHandle)
 	service := profiles.NewService(repository, profiles.ServiceOptions{Now: app.now})
 	revisions := make(map[string]profiles.Revision, len(definitions))
@@ -94,12 +94,19 @@ func (app *application) bootstrapFixtures(
 	return []string{"fixture-github", "fixture-github-production", "fixture-mail"}, nil
 }
 
-func fixtureProfileDefinitions(references map[string]string) []fixtureProfileDefinition {
+func fixtureProfileDefinitions(
+	references map[string]string,
+	localSinkDirectory string,
+) []fixtureProfileDefinition {
 	return []fixtureProfileDefinition{
 		{
 			name: "fixture-mail",
 			config: map[string]any{
 				"protocol": "mail-register",
+				"sinks": map[string]any{
+					"selected":   []any{"sink-local"},
+					"sink-local": map[string]any{"directory": localSinkDirectory},
+				},
 				"run": map[string]any{
 					"targetId": "fixture-new-api",
 					"jobType":  "site.register",
@@ -144,6 +151,10 @@ func fixtureProfileDefinitions(references map[string]string) []fixtureProfileDef
 			name: "fixture-github",
 			config: map[string]any{
 				"protocol": "gh-session",
+				"sinks": map[string]any{
+					"selected":   []any{"sink-local"},
+					"sink-local": map[string]any{"directory": localSinkDirectory},
+				},
 				"run": map[string]any{
 					"targetId": "fixture-site",
 					"jobType":  "site.oauth.consume",

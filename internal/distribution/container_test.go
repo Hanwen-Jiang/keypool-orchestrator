@@ -141,6 +141,13 @@ func TestComposeRunsOneRestrictedBundledController(t *testing.T) {
 		service.Environment["KEYPOOL_COMPATIBILITY_WORKER_COMMAND"] == "" {
 		t.Fatalf("poold worker command discovery=%#v", service.Environment)
 	}
+	if _, exists := service.Environment["KEYPOOL_LOCAL_SINK_IDS"]; exists {
+		t.Fatal("Compose still configures the removed startup-wide local sink allowlist")
+	}
+	entrypoint := readFile(t, filepath.Join(root, "scripts", "container-entrypoint.sh"))
+	if strings.Contains(entrypoint, "--local-sink-") || strings.Contains(entrypoint, "KEYPOOL_LOCAL_SINK_IDS") {
+		t.Fatal("container entrypoint still passes startup-wide local sink configuration")
+	}
 	if len(service.Healthcheck.Test) < 2 ||
 		!strings.Contains(strings.Join(service.Healthcheck.Test, " "), "poolctl health") ||
 		service.Healthcheck.Retries < 1 || service.StopGracePeriod == "" {

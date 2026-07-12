@@ -25,7 +25,6 @@ api_token_ref=${KEYPOOL_API_TOKEN_REF:-file:///run/secrets/keypool-api-token}
 repository_root=${KEYPOOL_REPOSITORY_ROOT:-/app/repository}
 github_worker=${KEYPOOL_GITHUB_WORKER_COMMAND:-/usr/local/bin/worker-entrypoint-github}
 compatibility_worker=${KEYPOOL_COMPATIBILITY_WORKER_COMMAND:-/usr/local/bin/worker-entrypoint-compatibility}
-local_sink_ids=${KEYPOOL_LOCAL_SINK_IDS:-sink-local}
 
 if [ ! -w "$data_directory" ] || [ ! -w "$run_directory" ]; then
   printf '%s\n' 'container data and run directories must be writable by the runtime user' >&2
@@ -40,6 +39,4 @@ exec /app/bin/poold \
   --run-root "$run_directory/jobs" \
   --fixture-root "$repository_root/testdata/fixtures" \
   --github-worker "$github_worker" \
-  --compatibility-worker "$compatibility_worker" \
-  --local-sink-id "$local_sink_ids" \
-  --local-sink-root "$data_directory/local-sink"
+  --compatibility-worker "$compatibility_worker"

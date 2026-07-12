@@ -94,10 +94,14 @@ build/poold \
   --run-root "$PWD/run/jobs" \
   --fixture-root "$PWD/testdata/fixtures" \
   --github-worker "$PWD/scripts/worker-entrypoint-github.sh" \
-  --compatibility-worker "$PWD/scripts/worker-entrypoint-compatibility.sh" \
-  --local-sink-id sink-local \
-  --local-sink-root "$PWD/data/local-sink"
+  --compatibility-worker "$PWD/scripts/worker-entrypoint-compatibility.sh"
 ```
+
+Sink connection settings are not daemon-wide flags. Each delivery is resolved
+from its exact immutable profile revision and selected installed sink manifest.
+The fixture profiles store the absolute local directory under
+`sinks.sink-local.directory`; Sub2API and custom profiles similarly store only
+their endpoint settings and secret references.
 
 Users who keep the controller native but run workers in containers can point
 `--github-worker` and `--compatibility-worker` at

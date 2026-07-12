@@ -20,7 +20,7 @@ const connectorManifestFixture = `{
   "connectorId": "sink-fixture",
   "kind": "sink",
   "version": "1.0.0",
-  "implementation": {"type": "go"},
+  "implementation": {"type": "go", "driver": "local"},
   "capabilities": ["sink.health"],
   "configSchema": {"type": "object"},
   "secretFields": [],

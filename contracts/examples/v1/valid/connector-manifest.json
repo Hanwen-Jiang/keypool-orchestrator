@@ -4,7 +4,8 @@
   "kind": "sink",
   "version": "1.0.0",
   "implementation": {
-    "type": "go"
+    "type": "go",
+    "driver": "local"
   },
   "capabilities": [
     "sink.health",

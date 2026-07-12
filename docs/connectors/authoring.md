@@ -32,6 +32,12 @@ A ConnectorManifest includes:
 - JSON Pointer paths for every secret field;
 - a bounded health task.
 
+Sink connectors additionally declare a closed `implementation.driver`:
+`local` requires `type: go`, while `sub2api` and `custom-http` require
+`type: http`. The driver selects reviewed controller code; arbitrary driver
+names, manifest-selected hooks, and sink drivers on non-sink connectors are
+schema-invalid. Install separate connector IDs for separate panel instances.
+
 Advertise only capabilities proven by sanitized fixtures. Unknown behavior
 must return `unsupported_capability`; interactive work must return
 `manual_required` with a resumable checkpoint.
@@ -89,6 +95,10 @@ The custom sink sends a POST envelope with `schemaVersion`, `operation`, and
 `upsert`. Responses contain the same schema version, `ok: true`, and a result
 object. Only the public credential allowlist is forwarded; the resolved key is
 request-scoped and is wiped after the call.
+
+Its manifest uses `implementation.driver: custom-http`. The profile subtree
+contains the endpoint and optional authentication reference; the committed
+delivery row supplies the per-delivery mapping and idempotency key.
 
 ## Verification checklist
 

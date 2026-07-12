@@ -19,7 +19,7 @@ type Runner interface {
 }
 
 type SinkResolver interface {
-	Resolve(string) (sinks.Sink, error)
+	Resolve(context.Context, string, string) (sinks.Sink, error)
 }
 
 type SchedulerLoop interface {
@@ -159,7 +159,9 @@ func (daemon *Daemon) runJobCycle(ctx context.Context) error {
 			continue
 		}
 		if err := daemon.RunJob(ctx, job.ID); err != nil {
-			if errors.Is(err, sinks.ErrDeliveryNotDue) || errors.Is(err, sinks.ErrDeliveryBusy) {
+			if errors.Is(err, sinks.ErrDeliveryNotDue) ||
+				errors.Is(err, sinks.ErrDeliveryBusy) ||
+				errors.Is(err, sinks.ErrDeliveryFailed) {
 				continue
 			}
 			return fmt.Errorf("process queued job %q: %w", job.ID, err)
@@ -409,17 +411,67 @@ func (daemon *Daemon) deliverJob(ctx context.Context, job jobs.Job) error {
 	if len(deliveries) == 0 {
 		return fmt.Errorf("job %q has no committed sink deliveries", job.ID)
 	}
+	var deliveryErr error
+	var deadDelivery *sinks.Delivery
 	for _, delivery := range deliveries {
 		if delivery.State == sinks.DeliveryStateDelivered {
 			continue
 		}
-		sink, err := daemon.sinkResolver.Resolve(delivery.SinkID)
+		updated, err := daemon.outbox.DeliverWithResolver(
+			ctx,
+			delivery.ID,
+			func(ctx context.Context, claimed sinks.Delivery) (sinks.Sink, error) {
+				if claimed.Credential.SourceJobID != job.ID ||
+					claimed.Credential.ProfileRevisionID != job.ProfileRevisionID {
+					return nil, &workflow.TypedError{
+						Category: workflow.ErrorInvalidConfig,
+						Message:  "sink delivery provenance does not match the job profile revision",
+						Field:    "profileRevisionId",
+					}
+				}
+				return daemon.sinkResolver.Resolve(ctx, claimed.SinkID, job.ProfileRevisionID)
+			},
+		)
 		if err != nil {
-			return fmt.Errorf("resolve sink %q: %w", delivery.SinkID, err)
+			if deliveryErr == nil {
+				deliveryErr = err
+			}
+			if updated.State == sinks.DeliveryStateDead && deadDelivery == nil {
+				dead := updated
+				deadDelivery = &dead
+			}
 		}
-		if _, err := daemon.outbox.Deliver(ctx, delivery.ID, sink); err != nil {
+	}
+	if deadDelivery != nil {
+		current, err := daemon.jobs.GetJob(ctx, job.ID)
+		if err != nil {
 			return err
 		}
+		if !current.State.Terminal() {
+			attempt, err := daemon.jobs.LatestAttempt(ctx, job.ID)
+			if err != nil {
+				return err
+			}
+			category := deadDelivery.LastErrorCategory
+			if !category.Valid() {
+				category = workflow.ErrorFatal
+			}
+			if _, _, err := daemon.jobs.Transition(ctx, jobs.TransitionInput{
+				JobID: job.ID, AttemptID: attempt.ID,
+				Expected: current.State, Target: workflow.StateFailed,
+				Stage: "delivery.failed", Severity: jobs.EventSeverityError,
+				Category: category, Message: "sink delivery failed permanently",
+				Payload: map[string]any{
+					"deliveryId": deadDelivery.ID,
+					"sinkId":     deadDelivery.SinkID,
+				},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	if deliveryErr != nil {
+		return deliveryErr
 	}
 	current, err := daemon.jobs.GetJob(ctx, job.ID)
 	if err != nil {

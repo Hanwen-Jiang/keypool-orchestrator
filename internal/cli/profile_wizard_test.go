@@ -776,12 +776,16 @@ func guidedConnectorManifest(id, kind, schema string, secretFields []string) str
 		secretFields = []string{}
 	}
 	secretsJSON, _ := json.Marshal(secretFields)
+	implementation := `{"type":"go"}`
+	if kind == "sink" {
+		implementation = `{"type":"go","driver":"local"}`
+	}
 	return `{
 	  "schemaVersion":"v1",
 	  "connectorId":` + quoted(id) + `,
 	  "kind":` + quoted(kind) + `,
 	  "version":"1.0.0",
-	  "implementation":{"type":"go"},
+	  "implementation":` + implementation + `,
 	  "capabilities":[` + quoted(kind+".health") + `],
 	  "configSchema":` + schema + `,
 	  "secretFields":` + string(secretsJSON) + `,

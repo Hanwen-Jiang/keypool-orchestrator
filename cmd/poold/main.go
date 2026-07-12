@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -60,8 +59,6 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	fixtureRoot := flags.String("fixture-root", "", "read-only sanitized fixture directory")
 	githubWorker := flags.String("github-worker", "", "GitHub worker executable")
 	compatibilityWorker := flags.String("compatibility-worker", "", "compatibility worker executable")
-	localSinkIDs := flags.String("local-sink-id", "", "comma-separated sink IDs routed to local storage")
-	localSinkRoot := flags.String("local-sink-root", "", "owner-only local sink directory")
 	pollInterval := flags.Duration("poll-interval", 500*time.Millisecond, "queued job polling interval")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -80,7 +77,6 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	pipelineValues := []string{
 		*repositoryRoot, *runRoot, *fixtureRoot, *githubWorker, *compatibilityWorker,
-		*localSinkIDs, *localSinkRoot,
 	}
 	pipelineConfigured := false
 	for _, value := range pipelineValues {
@@ -89,7 +85,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if pipelineConfigured {
 		for _, value := range pipelineValues {
 			if value == "" {
-				_, _ = fmt.Fprintln(stderr, "poold: worker roots, both workers, and local sink configuration must be complete")
+				_, _ = fmt.Fprintln(stderr, "poold: worker roots and both workers must be configured together")
 				return 2
 			}
 		}
@@ -173,21 +169,13 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			_, _ = fmt.Fprintf(stderr, "poold: configure acquisition pipeline: %v\n", err)
 			return 1
 		}
-		localSink, err := sinks.NewLocalSink(sinks.LocalOptions{Directory: *localSinkRoot})
+		sinkResolver, err = sinks.NewProfileResolver(databaseHandle, sinks.ProfileResolverOptions{
+			SecretResolver: resolver,
+		})
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "poold: configure local sink: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "poold: configure profile sink resolver: %v\n", err)
 			return 1
 		}
-		allowed := make(map[string]struct{})
-		for _, raw := range strings.Split(*localSinkIDs, ",") {
-			identifier := strings.TrimSpace(raw)
-			if identifier == "" || identifier != raw {
-				_, _ = fmt.Fprintln(stderr, "poold: local sink IDs must be non-empty without surrounding whitespace")
-				return 2
-			}
-			allowed[identifier] = struct{}{}
-		}
-		sinkResolver = localSinkResolver{allowed: allowed, sink: localSink}
 	}
 	controller := daemon.New(databaseHandle, daemon.Options{
 		Scheduler: schedulerRunner, Runner: acquisition, SinkResolver: sinkResolver,
@@ -364,18 +352,6 @@ func serveControllerHTTP(
 	return nil
 }
 
-type localSinkResolver struct {
-	allowed map[string]struct{}
-	sink    sinks.Sink
-}
-
-func (resolver localSinkResolver) Resolve(sinkID string) (sinks.Sink, error) {
-	if _, exists := resolver.allowed[sinkID]; !exists || resolver.sink == nil {
-		return nil, fmt.Errorf("sink %q is not configured for local delivery", sinkID)
-	}
-	return resolver.sink, nil
-}
-
 func canonicalDirectory(value string) (string, error) {
 	absolute, err := filepath.Abs(value)
 	if err != nil {
@@ -406,8 +382,6 @@ func writeUsage(writer io.Writer) {
 	_, _ = fmt.Fprintln(writer, "  --fixture-root PATH  sanitized fixture directory")
 	_, _ = fmt.Fprintln(writer, "  --github-worker PATH  GitHub worker executable")
 	_, _ = fmt.Fprintln(writer, "  --compatibility-worker PATH  compatibility worker executable")
-	_, _ = fmt.Fprintln(writer, "  --local-sink-id IDS  comma-separated local sink IDs")
-	_, _ = fmt.Fprintln(writer, "  --local-sink-root PATH  owner-only local sink directory")
 	_, _ = fmt.Fprintln(writer, "  --poll-interval DURATION  queued job polling interval")
 	_, _ = fmt.Fprintln(writer, "  --recover-only   run startup recovery and exit")
 }
