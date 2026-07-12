@@ -1,8 +1,8 @@
 # Final Acceptance Matrix
 
 **Date:** 2026-07-13  
-**Candidate base:** `68c65b5` plus the final acceptance hardening recorded in
-this audit  
+**Candidate implementation:** `7dc39c2` plus the refreshed distribution
+evidence recorded in this audit
 **Authority:**
 `/Users/haven/Documents/code/github-register/docs/goal-prompts/2026-07-11-build-go-keypool-orchestrator.md`
 
@@ -26,7 +26,7 @@ choice may be made without the repository owner's answer.
 | Guided configuration | Real interactive `poolctl profile create --name runtime-guided-audit` installed revision `profile-revision-130fb3ee87b863038da4aae316746c127d599cbc0fae14f0b9fd3c151ad57ae7` and one manual `mail-register/site.register` schedule. The diff showed only an `env://#...` fingerprint; the environment-variable identifier was not rendered, and SQLite retained only the secret reference. A real flag-free `poolctl run --profile runtime-guided-audit` inferred the sole target/job type; the uninstalled live site adapter failed only that job with a typed outcome while `poold` remained healthy. | Closed |
 | MCP operations | Real `poolmcp` stdio against the Compose SQLite database negotiated MCP `2025-06-18`, identified server `keypool-orchestrator`, listed exactly 18 required tools, and executed `run.inspect` against a persisted terminal run with a fixed redacted projection and content hash. | Closed |
 | Repeated acquisition isolation | Repeating fixture mail, GitHub production, and OAuth consumption first exposed resource/outbox conflicts that stopped `poold`. TDD now classifies only deterministic resource-create and outbox-idempotency conflicts as fixed `fatal` job outcomes. Real recovered runs reached `failed`, a later queued job was processed, and `poold` remained healthy; infrastructure errors retain restart recovery semantics. | Closed |
-| Native plus separate worker containers | Native `poold` accepts explicit GitHub/Python worker commands. Fresh `make container-build` after the guided-run fixes produced controller `sha256:d09153f65d78d0f965fda1a2b1fba59b6a097af175fb85eafd7b45bc93c9e251`, GitHub worker `sha256:e6316e6e1005dc9fd226f7b9077b467c55d77cfc84a502c02622f147b738312d`, and compatibility worker `sha256:7c7ef89075c457da40e715398a16fb3f2158ef8fea991563b85c6a84a7acba3a`. Each worker image passed read-only, network-disabled `health`, Worker Protocol initialization, and protocol health for `keypool.worker/v1`. | Closed |
+| Native plus separate worker containers | Native `poold` accepts explicit GitHub/Python worker commands. Fresh `make container-build` from implementation commit `7dc39c2` produced controller `sha256:1d6229108bbf46f855beb75bf87a7772713ea987ecf804ba3ff6f7e7d22a07b9`, GitHub worker `sha256:7692dcc1abf75f3fc17eac63834bba30d3f50976471780dd36debf74afd93162`, and compatibility worker `sha256:4f98ac6974cdf174202d4e5772a51bc9110ee22a59605c6a82fba00bd4784870`. Each worker image passed read-only, network-disabled `health`, Worker Protocol initialization, and protocol health for `keypool.worker/v1`; Compose recreated the same controller image with both bundled workers healthy in fixture mode. | Closed |
 
 ## Objective Matrix
 
