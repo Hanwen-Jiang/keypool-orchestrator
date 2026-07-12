@@ -124,6 +124,23 @@ group. Run `poolctl run resume RUN_ID`; choose `run-only` to preserve the
 profile revision or `new-revision` to retain the original and create a repaired
 revision. REST and MCP cannot bypass this checkpoint.
 
+## Any2API delivery is dead or retrying
+
+Inspect the exact immutable profile, connector ID, and redacted delivery
+mapping. `base_url` must identify the intended instance and
+`admin_password_ref` must remain a supported secret reference. A first 401
+causes one re-login; a second 401 is `invalid_config`. HTTP 408, 425, 429, 5xx,
+deadline, cancellation, and transport failures are retryable without rerunning
+acquisition.
+
+For Kiro/Grok, confirm the mapping uses `cardinality: collection` and explicit
+`activate: true`. A deterministic target with different credential material is
+an occupied-ID fatal error and must be investigated, not bypassed with a random
+ID. For Cursor/ChatGPT/Blink, confirm `cardinality: singleton` and review the
+chosen `merge` or `replace` consequence. Windsurf, discovery, arbitrary paths,
+redirects, oversized/non-JSON/duplicate-key responses, and unknown fields are
+intentionally unsupported.
+
 ## Permission or artifact errors
 
 Data, run, secret, and generated credential files must be owner-only. Artifact

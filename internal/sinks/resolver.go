@@ -89,7 +89,7 @@ func (resolver *ProfileResolver) Resolve(
 	}
 	driver, _ := implementation["driver"].(string)
 	switch driver {
-	case "local", "sub2api", "custom-http":
+	case "local", "sub2api", "any2api", "custom-http":
 	case "":
 		return nil, invalidSinkConfig("implementation.driver", "sink driver is required", nil)
 	default:
@@ -161,6 +161,26 @@ func (resolver *ProfileResolver) Resolve(
 		})
 		if err != nil {
 			return nil, invalidSinkConfig("sinks."+instanceKey, "Sub2API sink configuration is invalid", err)
+		}
+		return sink, nil
+	case "any2api":
+		if implementationType != "http" {
+			return nil, invalidSinkConfig("implementation.type", "Any2API sink requires the HTTP implementation", nil)
+		}
+		baseURL, err := requiredSinkString(configured, "base_url")
+		if err != nil {
+			return nil, invalidSinkConfig("sinks."+instanceKey+".base_url", err.Error(), nil)
+		}
+		adminPasswordRef, err := requiredSinkString(configured, "admin_password_ref")
+		if err != nil {
+			return nil, invalidSinkConfig("sinks."+instanceKey+".admin_password_ref", err.Error(), nil)
+		}
+		sink, err := NewAny2APISink(Any2APIOptions{
+			BaseURL: baseURL, AdminPasswordRef: adminPasswordRef,
+			SecretResolver: resolver.secretResolver, Client: resolver.client, Timeout: resolver.timeout,
+		})
+		if err != nil {
+			return nil, invalidSinkConfig("sinks."+instanceKey, "Any2API sink configuration is invalid", err)
 		}
 		return sink, nil
 	case "custom-http":

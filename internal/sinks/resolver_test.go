@@ -169,6 +169,72 @@ func TestProfileResolverSelectsConfiguredSinkAndResolvesSecretsPerRequest(t *tes
 	}
 }
 
+func TestProfileResolverKeepsAny2APIInstancesIsolated(t *testing.T) {
+	panelA := newAny2APIFixture(t)
+	panelB := newAny2APIFixture(t)
+	panelB.password = "FIXTURE_ANY2API_ADMIN_PASSWORD_B"
+	databaseHandle := openResolverTestDatabase(t)
+	installResolverManifest(t, databaseHandle, "any2api-a", "sink-any2api")
+	installResolverManifest(t, databaseHandle, "any2api-b", "sink-any2api")
+	profileRevisionID := "profile-revision-any2api-instances"
+	insertResolverProfile(t, databaseHandle, profileRevisionID, map[string]any{
+		"sinks": map[string]any{
+			"selected": []any{"any2api-a", "any2api-b"},
+			"any2api-a": map[string]any{
+				"base_url": panelA.URL(), "admin_password_ref": "env://FIXTURE_ANY2API_A",
+			},
+			"any2api-b": map[string]any{
+				"base_url": panelB.URL(), "admin_password_ref": "env://FIXTURE_ANY2API_B",
+			},
+		},
+	})
+	secretResolver := &resolverCountingSecrets{values: map[string]string{
+		"env://FIXTURE_ANY2API_A": fixtureAny2APIPassword,
+		"env://FIXTURE_ANY2API_B": panelB.password,
+	}}
+	resolver, err := NewProfileResolver(databaseHandle, ProfileResolverOptions{
+		SecretResolver: secretResolver, Client: &http.Client{Timeout: time.Second},
+	})
+	if err != nil {
+		t.Fatalf("create Any2API profile resolver: %v", err)
+	}
+	resolvedA, err := resolver.Resolve(context.Background(), "any2api-a", profileRevisionID)
+	if err != nil {
+		t.Fatalf("resolve Any2API A: %v", err)
+	}
+	resolvedB, err := resolver.Resolve(context.Background(), "any2api-b", profileRevisionID)
+	if err != nil {
+		t.Fatalf("resolve Any2API B: %v", err)
+	}
+	sinkA, okA := resolvedA.(*Any2APISink)
+	sinkB, okB := resolvedB.(*Any2APISink)
+	if !okA || !okB || sinkA == sinkB {
+		t.Fatalf("Any2API resolved types A=%T B=%T", resolvedA, resolvedB)
+	}
+	if secretResolver.AllCalls() != 0 {
+		t.Fatal("Any2API resolver resolved a password during construction")
+	}
+	if err := sinkA.Health(context.Background()); err != nil {
+		t.Fatalf("Any2API A health: %v", err)
+	}
+	if err := sinkB.Health(context.Background()); err != nil {
+		t.Fatalf("Any2API B health: %v", err)
+	}
+	if got := panelA.snapshot().loginPasswords; !reflect.DeepEqual(got, []string{fixtureAny2APIPassword}) {
+		t.Fatalf("Any2API A login passwords=%#v", got)
+	}
+	if got := panelB.snapshot().loginPasswords; !reflect.DeepEqual(got, []string{panelB.password}) {
+		t.Fatalf("Any2API B login passwords=%#v", got)
+	}
+	if secretResolver.Calls("env://FIXTURE_ANY2API_A") != 1 ||
+		secretResolver.Calls("env://FIXTURE_ANY2API_B") != 1 {
+		t.Fatalf("Any2API instance secret calls A=%d B=%d",
+			secretResolver.Calls("env://FIXTURE_ANY2API_A"),
+			secretResolver.Calls("env://FIXTURE_ANY2API_B"),
+		)
+	}
+}
+
 func seedResolverDeliveryProvenance(
 	t *testing.T,
 	databaseHandle *sql.DB,

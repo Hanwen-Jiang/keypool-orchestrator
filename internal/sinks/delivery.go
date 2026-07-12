@@ -69,7 +69,7 @@ type Delivery struct {
 }
 
 type Sink interface {
-	LookupByIdempotencyKey(context.Context, string) (bool, error)
+	LookupDelivery(context.Context, Delivery) (bool, error)
 	UpsertCredential(context.Context, Delivery) error
 }
 

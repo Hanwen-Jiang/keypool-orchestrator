@@ -81,9 +81,15 @@ remain in `docs/progress.md`.
   affinity, and renews that exact affinity for verification/refresh. Optional
   direct fallback exists only before production browser mutation; only explicit
   proxy-attributable feedback changes failure health.
-- `site.oauth.consume` remains fixture-only. Production still lacks the Go
-  Any2API/2API sink family. Docker build/up smoke is also still an external gate
-  on this host.
+- The Go controller now includes a production `any2api` sink driver behind the
+  transactional outbox. It supports fixture-verified Kiro/Grok collections and
+  Cursor/ChatGPT/Blink singletons, deterministic reconciliation, explicit
+  activation or merge/replace semantics, request-scoped authentication, one
+  401 re-login, strict bounded responses, and independent multi-instance
+  profiles. Windsurf remains unadvertised because the pinned upstream contract
+  has no route.
+- `site.oauth.consume` remains fixture-only. Docker build/up smoke is also still
+  an external gate on this host.
 
 ## Execution Order
 

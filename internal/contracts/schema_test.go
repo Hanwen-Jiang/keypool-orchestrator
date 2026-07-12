@@ -194,7 +194,7 @@ func TestSinkConnectorManifestRequiresClosedDriver(t *testing.T) {
 		t.Fatal("sink connector without a driver accepted")
 	}
 
-	for _, driver := range []string{"local", "sub2api", "custom-http"} {
+	for _, driver := range []string{"local", "sub2api", "any2api", "custom-http"} {
 		implementation["driver"] = driver
 		if driver == "local" {
 			implementation["type"] = "go"

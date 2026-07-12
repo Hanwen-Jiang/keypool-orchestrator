@@ -32,6 +32,141 @@ type decodedSub2APIMapping struct {
 	ModelMapping      map[string]string
 }
 
+type Any2APIMappingOptions struct {
+	Provider        string
+	Cardinality     string
+	Name            string
+	Activate        *bool
+	SingletonPolicy string
+}
+
+type decodedAny2APIMapping struct {
+	Provider        string
+	Cardinality     string
+	Name            string
+	Activate        bool
+	SingletonPolicy string
+}
+
+var any2APIProviderCardinality = map[string]string{
+	"kiro":    "collection",
+	"grok":    "collection",
+	"cursor":  "singleton",
+	"chatgpt": "singleton",
+	"blink":   "singleton",
+}
+
+func BuildAny2APIMapping(options Any2APIMappingOptions) (map[string]any, error) {
+	provider := strings.TrimSpace(options.Provider)
+	cardinality := strings.TrimSpace(options.Cardinality)
+	expectedCardinality, supported := any2APIProviderCardinality[provider]
+	if !supported {
+		return nil, fmt.Errorf("unsupported Any2API provider %q", provider)
+	}
+	if cardinality != expectedCardinality {
+		return nil, fmt.Errorf(
+			"Any2API provider %q requires %s cardinality", provider, expectedCardinality,
+		)
+	}
+	switch cardinality {
+	case "collection":
+		name := strings.TrimSpace(options.Name)
+		if name == "" || options.Name != name {
+			return nil, fmt.Errorf("Any2API collection name is required without surrounding whitespace")
+		}
+		if options.Activate == nil || !*options.Activate {
+			return nil, fmt.Errorf("Any2API collection activation consent must be explicitly true")
+		}
+		if options.SingletonPolicy != "" {
+			return nil, fmt.Errorf("Any2API collection cannot declare a singleton policy")
+		}
+		return map[string]any{
+			"provider": provider, "cardinality": cardinality,
+			"name": name, "activate": *options.Activate,
+		}, nil
+	case "singleton":
+		if options.Name != "" || options.Activate != nil {
+			return nil, fmt.Errorf("Any2API singleton cannot declare collection fields")
+		}
+		if options.SingletonPolicy != "merge" && options.SingletonPolicy != "replace" {
+			return nil, fmt.Errorf("Any2API singleton policy must be merge or replace")
+		}
+		return map[string]any{
+			"provider": provider, "cardinality": cardinality,
+			"singletonPolicy": options.SingletonPolicy,
+		}, nil
+	default:
+		return nil, fmt.Errorf("unsupported Any2API cardinality %q", cardinality)
+	}
+}
+
+func decodeAny2APIMapping(value map[string]any) (decodedAny2APIMapping, error) {
+	provider, providerOK := exactMappingString(value, "provider")
+	cardinality, cardinalityOK := exactMappingString(value, "cardinality")
+	if !providerOK || !cardinalityOK {
+		return decodedAny2APIMapping{}, fmt.Errorf("Any2API provider and cardinality are required")
+	}
+	expectedCardinality, supported := any2APIProviderCardinality[provider]
+	if !supported {
+		return decodedAny2APIMapping{}, fmt.Errorf("unsupported Any2API provider %q", provider)
+	}
+	if cardinality != expectedCardinality {
+		return decodedAny2APIMapping{}, fmt.Errorf(
+			"Any2API provider %q requires %s cardinality", provider, expectedCardinality,
+		)
+	}
+	result := decodedAny2APIMapping{Provider: provider, Cardinality: cardinality}
+	switch cardinality {
+	case "collection":
+		if err := exactMappingKeys(value, "provider", "cardinality", "name", "activate"); err != nil {
+			return decodedAny2APIMapping{}, err
+		}
+		name, ok := exactMappingString(value, "name")
+		if !ok {
+			return decodedAny2APIMapping{}, fmt.Errorf("Any2API collection name is required")
+		}
+		activate, ok := value["activate"].(bool)
+		if !ok || !activate {
+			return decodedAny2APIMapping{}, fmt.Errorf("Any2API collection activation consent must be true")
+		}
+		result.Name = name
+		result.Activate = activate
+	case "singleton":
+		if err := exactMappingKeys(value, "provider", "cardinality", "singletonPolicy"); err != nil {
+			return decodedAny2APIMapping{}, err
+		}
+		policy, ok := exactMappingString(value, "singletonPolicy")
+		if !ok || (policy != "merge" && policy != "replace") {
+			return decodedAny2APIMapping{}, fmt.Errorf("Any2API singleton policy must be merge or replace")
+		}
+		result.SingletonPolicy = policy
+	default:
+		return decodedAny2APIMapping{}, fmt.Errorf("unsupported Any2API cardinality %q", cardinality)
+	}
+	return result, nil
+}
+
+func exactMappingString(value map[string]any, name string) (string, bool) {
+	text, ok := value[name].(string)
+	return text, ok && text != "" && text == strings.TrimSpace(text)
+}
+
+func exactMappingKeys(value map[string]any, expected ...string) error {
+	allowed := make(map[string]struct{}, len(expected))
+	for _, name := range expected {
+		allowed[name] = struct{}{}
+	}
+	if len(value) != len(allowed) {
+		return fmt.Errorf("Any2API mapping fields are invalid")
+	}
+	for name := range value {
+		if _, ok := allowed[name]; !ok {
+			return fmt.Errorf("Any2API mapping field %q is unsupported", name)
+		}
+	}
+	return nil
+}
+
 func BuildSub2APIMapping(options Sub2APIMappingOptions) (map[string]any, error) {
 	switch options.UploadMode {
 	case "openai", "claude", "gemini", "custom":

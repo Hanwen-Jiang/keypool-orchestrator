@@ -150,6 +150,21 @@ repair a sink outage. Verify the exact profile revision, selected sink
 manifest, secret references, sink health, and remote idempotency lookup before
 changing configuration.
 
+For Any2API, verify the delivery mapping's provider and cardinality before
+retrying. Kiro/Grok mappings must contain `activate: true`; creating either can
+switch the panel's active item. Cursor/ChatGPT/Blink mappings must explicitly
+choose `merge` or `replace`. `merge` preserves other known panel fields;
+`replace` clears them. Do not use a singleton route as a multi-account pool.
+
+An Any2API attempt performs login, remote reconciliation, and only then a
+write. One 401 may refresh the admin session. A second 401, an unknown response
+shape, a deterministic-ID collision, or an unsupported provider is permanent
+for that delivery; 408, 425, 429, 5xx, cancellation, deadline, and transport
+failures remain in normal outbox retry. Never delete the committed credential
+or rerun acquisition to clear an Any2API failure. Install separate connector
+IDs for separate panel instances and rotate `admin_password_ref` at its owner
+source rather than writing a password into the profile.
+
 ## Legacy import
 
 Stop automated acquisition for the target profile, preserve a read-only copy

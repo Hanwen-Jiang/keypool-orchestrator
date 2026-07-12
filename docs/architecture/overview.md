@@ -14,6 +14,7 @@ flowchart LR
   P --> O["Transactional outbox"]
   O --> L["Local sink"]
   O --> U["Sub2API sinks"]
+  O --> A["Any2API sinks"]
   O --> C["Custom sinks"]
   MCP["poolmcp"] --> DB
   MCP --> R["Proposal registry"]
@@ -54,6 +55,20 @@ unless its mode and selected transport were advertised.
    `UpstreamCredential`.
 7. Credential commit and sink-delivery enqueue occur transactionally.
 8. Delivery retries use the outbox and never rerun acquisition.
+
+Sink reconciliation receives the complete claimed delivery, including its
+committed credential and immutable mapping. Local, Sub2API, and custom drivers
+continue to reconcile by their delivery marker or remote idempotency metadata.
+The Any2API driver uses that additional context to compare a deterministic
+collection target or the credential-owned singleton field before writing.
+
+Any2API is not part of either acquisition worker. Kiro and Grok are collection
+contracts with deterministic target IDs and explicit activation consent.
+Cursor, ChatGPT, and Blink are singleton contracts and require `merge` or
+`replace`; they do not claim multi-account behavior. One resolved sink instance
+holds only an attempt-local admin session, may reauthenticate once after a 401,
+and is discarded after the delivery attempt. Outbox state owns all later retry
+and backoff.
 
 The stable job states are `queued`, `preflight`, `waiting_resource`, `running`,
 `paused`, `normalizing`, `delivery_pending`, `succeeded`, `failed`, and

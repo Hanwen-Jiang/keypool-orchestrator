@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "v1",
+  "connectorId": "sink-any2api",
+  "kind": "sink",
+  "version": "1.0.0",
+  "implementation": {
+    "type": "http",
+    "driver": "any2api",
+    "endpoint": "https://any2api.invalid"
+  },
+  "capabilities": [
+    "sink.health",
+    "sink.lookup-idempotency",
+    "sink.upsert-credential",
+    "sink.any2api.auth.password-session",
+    "sink.any2api.kiro.collection",
+    "sink.any2api.grok.collection",
+    "sink.any2api.cursor.singleton",
+    "sink.any2api.chatgpt.singleton",
+    "sink.any2api.blink.singleton",
+    "sink.any2api.collection.activate",
+    "sink.any2api.singleton.merge",
+    "sink.any2api.singleton.replace"
+  ],
+  "taskTypes": [],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["base_url", "admin_password_ref"],
+    "properties": {
+      "base_url": {
+        "type": "string",
+        "format": "uri",
+        "x-keypool-ui": {
+          "label": "Any2API address",
+          "help": "Base address of one Any2API panel instance."
+        }
+      },
+      "admin_password_ref": {
+        "type": "string",
+        "x-keypool-ui": {
+          "label": "Any2API admin password",
+          "help": "Owner-managed Any2API admin-password secret reference.",
+          "secret": true
+        }
+      }
+    }
+  },
+  "secretFields": ["/admin_password_ref"],
+  "healthCheck": {
+    "taskType": "sink.health",
+    "timeoutMs": 5000
+  }
+}

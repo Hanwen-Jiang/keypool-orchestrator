@@ -136,6 +136,49 @@ lease plus a transient proxy input and never call a global provider.
 
 ## Any2API and Sub2API Findings
 
+### Upstream contract cross-check
+
+The integration candidates were cross-checked against the linked Any2API
+repository without running its server or mutating any remote state:
+
+- repository: `https://github.com/lxf746/any2api.git`;
+- pinned commit: `bc5c91ce1fc6820920155fc602f4ea415c2b989b`;
+- local evidence clone: `/tmp/keypool-any2api-audit` (detached, read-only audit
+  use);
+- license: GNU Affero General Public License v3;
+- decisive source: `go/internal/http/admin.go`,
+  `go/internal/core/config_store.go`, and
+  `go/internal/http/handler_test.go`.
+
+That revision verifies session-cookie or bearer-session authentication through
+`POST /admin/api/login`. It also verifies these closed provider contracts:
+
+| Provider | Cardinality | Lookup/write contract | Credential field |
+| --- | --- | --- | --- |
+| Kiro | collection | `GET .../accounts/detail/{id}` and `POST .../accounts/create` | `accessToken` |
+| Grok | collection | `GET .../tokens/detail/{id}` and `POST .../tokens/create` | `cookieToken` |
+| Cursor | singleton | `GET/PUT .../cursor/config` | `config.cookie` |
+| ChatGPT | singleton | `GET/PUT .../chatgpt/config` | `config.token` |
+| Blink | singleton | `GET/PUT .../blink/config` | `config.refreshToken` |
+
+The collection create contracts preserve a caller-supplied non-empty ID unless
+it already exists, so a controller-derived deterministic ID plus a detail
+lookup can reconcile an ambiguous response. The three singleton endpoints
+replace their complete known configuration object; safe use therefore requires
+an explicit merge or replace policy and a GET-before-PUT comparison.
+
+The pinned collection runtime also normalizes every newly created Kiro or Grok
+item to active, even when the request's `active` field is false, and deactivates
+the prior active item. The target mapping must therefore require explicit
+activation consent; it must not expose an inactive-create option that the
+verified server cannot honor.
+
+The pinned Any2API revision has no Windsurf admin route or persisted Windsurf
+account type. The path used by `any-auto-register` is therefore not verified
+and is excluded from the target driver. It must remain
+`unsupported_capability` until a separately pinned upstream contract and
+sanitized fixture prove it.
+
 ### Observed behavior
 
 - `core/any2api_sync.py` logs in with one global URL/password, keeps an admin

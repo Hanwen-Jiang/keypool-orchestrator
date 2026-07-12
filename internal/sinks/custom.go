@@ -94,7 +94,8 @@ func (sink *CustomHTTPSink) DiscoverOptions(ctx context.Context) ([]SinkOption, 
 	return options, nil
 }
 
-func (sink *CustomHTTPSink) LookupByIdempotencyKey(ctx context.Context, key string) (bool, error) {
+func (sink *CustomHTTPSink) LookupDelivery(ctx context.Context, delivery Delivery) (bool, error) {
+	key := delivery.IdempotencyKey
 	if !validSHA256(key) {
 		return false, fmt.Errorf("custom sink idempotency key must be SHA-256")
 	}

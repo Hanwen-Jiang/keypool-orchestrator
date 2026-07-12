@@ -336,7 +336,7 @@ func (outbox *Outbox) DeliverWithResolver(
 	if sinkErr != nil {
 		return outbox.recordFailure(ctx, delivery, sinkErr)
 	}
-	exists, sinkErr := sink.LookupByIdempotencyKey(ctx, delivery.IdempotencyKey)
+	exists, sinkErr := sink.LookupDelivery(ctx, delivery)
 	if sinkErr == nil && !exists {
 		sinkErr = sink.UpsertCredential(ctx, delivery)
 	}

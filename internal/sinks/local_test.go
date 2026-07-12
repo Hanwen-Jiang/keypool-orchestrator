@@ -36,8 +36,10 @@ func TestLocalSinkStoresOwnerOnlyRecordAndExportsRedactedProjection(t *testing.T
 	if err != nil || second.State != DeliveryStateDelivered {
 		t.Fatalf("deliver second local route=%#v error=%v", second, err)
 	}
-	for _, input := range inputs {
-		exists, err := sink.LookupByIdempotencyKey(context.Background(), input.IdempotencyKey)
+	for index := range inputs {
+		exists, err := sink.LookupDelivery(context.Background(), Delivery{
+			IdempotencyKey: inputs[index].IdempotencyKey,
+		})
 		if err != nil || !exists {
 			t.Fatalf("local idempotency lookup exists=%v error=%v", exists, err)
 		}

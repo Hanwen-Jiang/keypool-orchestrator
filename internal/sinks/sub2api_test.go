@@ -179,7 +179,9 @@ func TestSub2APILookupVerifiesReturnedIdempotencyMetadata(t *testing.T) {
 		t.Fatalf("create Sub2API lookup sink: %v", err)
 	}
 
-	exists, err := sink.LookupByIdempotencyKey(context.Background(), strings.Repeat("8", 64))
+	exists, err := sink.LookupDelivery(context.Background(), Delivery{
+		IdempotencyKey: strings.Repeat("8", 64),
+	})
 
 	if err != nil || exists {
 		t.Fatalf("unrelated Sub2API account exists=%v error=%v", exists, err)

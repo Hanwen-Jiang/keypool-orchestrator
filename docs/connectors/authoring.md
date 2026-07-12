@@ -33,10 +33,11 @@ A ConnectorManifest includes:
 - a bounded health task.
 
 Sink connectors additionally declare a closed `implementation.driver`:
-`local` requires `type: go`, while `sub2api` and `custom-http` require
-`type: http`. The driver selects reviewed controller code; arbitrary driver
-names, manifest-selected hooks, and sink drivers on non-sink connectors are
-schema-invalid. Install separate connector IDs for separate panel instances.
+`local` requires `type: go`, while `sub2api`, `any2api`, and `custom-http`
+require `type: http`. The driver selects reviewed controller code; arbitrary
+driver names, manifest-selected hooks, and sink drivers on non-sink connectors
+are schema-invalid. Install separate connector IDs for separate panel
+instances.
 
 Advertise only capabilities proven by sanitized fixtures. Unknown behavior
 must return `unsupported_capability`; interactive work must return
@@ -99,6 +100,26 @@ request-scoped and is wiped after the call.
 Its manifest uses `implementation.driver: custom-http`. The profile subtree
 contains the endpoint and optional authentication reference; the committed
 delivery row supplies the per-delivery mapping and idempotency key.
+
+## Any2API sink family
+
+`implementation.driver: any2api` selects controller-owned code, not a
+manifest-provided path or JSON mapping language. Its profile subtree contains
+only `base_url` and `admin_password_ref`. The immutable delivery mapping selects
+one of Kiro/Grok collection or Cursor/ChatGPT/Blink singleton behavior.
+
+Collection IDs are derived from the delivery idempotency key and reconciled by
+detail lookup before create. Because the verified server always activates a new
+collection item, the mapping must explicitly consent with `activate: true`.
+Singleton mappings must choose `merge` or `replace`; adding another singleton
+provider requires separately pinned endpoint, request, response, and
+replacement-semantics fixtures.
+
+Do not add provider names, endpoints, field pointers, authentication schemes,
+or response envelopes as free-form manifest options. Extend the closed driver
+only after sanitized fixtures prove lookup, write, ambiguous-response recovery,
+401 reauthentication, and cardinality. The current contract deliberately does
+not advertise discovery or Windsurf.
 
 ## Verification checklist
 

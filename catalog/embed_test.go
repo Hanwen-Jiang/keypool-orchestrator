@@ -91,6 +91,60 @@ func TestProxyConnectorManifestsAreGoOwnedAndClosed(t *testing.T) {
 	}
 }
 
+func TestAny2APIConnectorManifestDeclaresOnlyVerifiedHTTPCapabilities(t *testing.T) {
+	manifest, err := catalogdata.Connector("sink-any2api")
+	if err != nil {
+		t.Fatalf("load Any2API connector: %v", err)
+	}
+	if err := contracts.ValidateV1("connector-manifest", manifest); err != nil {
+		t.Fatalf("validate Any2API connector: %v", err)
+	}
+	implementation, _ := manifest["implementation"].(map[string]any)
+	if manifest["kind"] != "sink" || implementation["type"] != "http" ||
+		implementation["driver"] != "any2api" {
+		t.Fatalf("Any2API connector implementation=%#v", implementation)
+	}
+	wantCapabilities := map[string]bool{
+		"sink.health": true, "sink.lookup-idempotency": true, "sink.upsert-credential": true,
+		"sink.any2api.kiro.collection": true, "sink.any2api.grok.collection": true,
+		"sink.any2api.cursor.singleton": true, "sink.any2api.chatgpt.singleton": true,
+		"sink.any2api.blink.singleton": true,
+	}
+	for _, raw := range manifest["capabilities"].([]any) {
+		capability, _ := raw.(string)
+		delete(wantCapabilities, capability)
+		if capability == "sink.any2api.windsurf.collection" || capability == "sink.discover-options" {
+			t.Fatalf("Any2API connector advertises unverified capability %q", capability)
+		}
+	}
+	if len(wantCapabilities) != 0 {
+		t.Fatalf("Any2API connector missing capabilities=%#v", wantCapabilities)
+	}
+	contribution, err := keyconfig.ContributionFromConnector("sinks.any2api", manifest)
+	if err != nil {
+		t.Fatalf("create Any2API contribution: %v", err)
+	}
+	values := map[string]any{"sinks": map[string]any{"any2api": map[string]any{
+		"base_url": "https://any2api.invalid", "admin_password_ref": "env://ANY2API_ADMIN_PASSWORD",
+	}}}
+	if err := keyconfig.ValidateContributionValues([]keyconfig.Contribution{contribution}, values); err != nil {
+		t.Fatalf("valid Any2API config rejected: %v", err)
+	}
+	questions, err := keyconfig.GenerateQuestions([]keyconfig.Contribution{contribution})
+	if err != nil {
+		t.Fatalf("generate Any2API questions: %v", err)
+	}
+	secretFound := false
+	for _, question := range questions {
+		if question.ID == "sinks.any2api.admin_password_ref" {
+			secretFound = question.Secret && question.Required
+		}
+	}
+	if !secretFound {
+		t.Fatal("Any2API admin password question is not a required secret reference")
+	}
+}
+
 func TestProfileCoreProxyPoliciesMatchRuntimeChoices(t *testing.T) {
 	manifest, err := catalogdata.Connector("profile-core")
 	if err != nil {

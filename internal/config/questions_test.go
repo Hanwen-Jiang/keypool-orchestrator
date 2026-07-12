@@ -21,6 +21,7 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		{file: "sink-local.json", prefix: "sinks.local"},
 		{file: "sink-sub2api.json", prefix: "sinks.panel_a"},
 		{file: "sink-sub2api.json", prefix: "sinks.panel_b"},
+		{file: "sink-any2api.json", prefix: "sinks.any2api"},
 		{file: "sink-custom.json", prefix: "sinks.custom"},
 	}
 	contributions := make([]Contribution, 0, len(connectorSources)+1)
@@ -137,6 +138,8 @@ func TestGenerateQuestionsCoversApprovedWizardCapabilities(t *testing.T) {
 		"sinks.panel_a.model_mapping",
 		"sinks.panel_a.schedulable",
 		"sinks.panel_b.destination_group",
+		"sinks.any2api.base_url",
+		"sinks.any2api.admin_password_ref",
 		"sinks.custom.endpoint",
 		"sinks.custom.auth_ref",
 		"sinks.custom.mapping",

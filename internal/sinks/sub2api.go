@@ -86,7 +86,8 @@ func (sink *Sub2APISink) DiscoverOptions(ctx context.Context) ([]SinkOption, err
 	return options, nil
 }
 
-func (sink *Sub2APISink) LookupByIdempotencyKey(ctx context.Context, key string) (bool, error) {
+func (sink *Sub2APISink) LookupDelivery(ctx context.Context, delivery Delivery) (bool, error) {
+	key := delivery.IdempotencyKey
 	if !validSHA256(key) {
 		return false, fmt.Errorf("Sub2API idempotency key must be SHA-256")
 	}

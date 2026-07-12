@@ -201,7 +201,8 @@ func TestDeliveryRetrySurvivesOutboxRestartWithoutChangingCredential(t *testing.
 
 func TestDeliveryLookupPreventsDuplicateRemoteUpsert(t *testing.T) {
 	outbox, _, _ := openOutboxTest(t)
-	_, deliveries, err := outbox.Enqueue(context.Background(), fixtureCredential(), fixtureDeliveries()[:1])
+	credential := fixtureCredential()
+	_, deliveries, err := outbox.Enqueue(context.Background(), credential, fixtureDeliveries()[:1])
 	if err != nil {
 		t.Fatalf("enqueue lookup fixture: %v", err)
 	}
@@ -212,6 +213,12 @@ func TestDeliveryLookupPreventsDuplicateRemoteUpsert(t *testing.T) {
 	}
 	if delivered.State != DeliveryStateDelivered || sink.LookupCalls() != 1 || sink.UpsertCalls() != 0 {
 		t.Fatalf("lookup delivery=%#v lookup=%d upsert=%d", delivered, sink.LookupCalls(), sink.UpsertCalls())
+	}
+	lookedUp := sink.LookupDeliveries()
+	if len(lookedUp) != 1 || lookedUp[0].ID != deliveries[0].ID ||
+		lookedUp[0].Credential.ID != credential.ID ||
+		lookedUp[0].Mapping["mode"] != "openai" {
+		t.Fatalf("delivery-aware lookup input=%#v", lookedUp)
 	}
 }
 
@@ -443,12 +450,14 @@ type fakeSink struct {
 	alreadyExists     bool
 	lookupCalls       int
 	upsertCalls       int
+	lookupDeliveries  []Delivery
 }
 
-func (sink *fakeSink) LookupByIdempotencyKey(_ context.Context, _ string) (bool, error) {
+func (sink *fakeSink) LookupDelivery(_ context.Context, delivery Delivery) (bool, error) {
 	sink.mutex.Lock()
 	defer sink.mutex.Unlock()
 	sink.lookupCalls++
+	sink.lookupDeliveries = append(sink.lookupDeliveries, delivery)
 	return sink.alreadyExists, nil
 }
 
@@ -471,6 +480,12 @@ func (sink *fakeSink) LookupCalls() int {
 	sink.mutex.Lock()
 	defer sink.mutex.Unlock()
 	return sink.lookupCalls
+}
+
+func (sink *fakeSink) LookupDeliveries() []Delivery {
+	sink.mutex.Lock()
+	defer sink.mutex.Unlock()
+	return append([]Delivery(nil), sink.lookupDeliveries...)
 }
 
 func (sink *fakeSink) UpsertCalls() int {

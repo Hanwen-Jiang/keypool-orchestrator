@@ -627,7 +627,7 @@ func (loop *daemonSchedulerLoop) Run(ctx context.Context) error {
 	return nil
 }
 
-func (sink *daemonSink) LookupByIdempotencyKey(_ context.Context, _ string) (bool, error) {
+func (sink *daemonSink) LookupDelivery(_ context.Context, _ sinks.Delivery) (bool, error) {
 	sink.mutex.Lock()
 	defer sink.mutex.Unlock()
 	return sink.exists, nil

@@ -54,10 +54,11 @@ func (sink *LocalSink) Health(ctx context.Context) error {
 	return sink.ensureDirectories()
 }
 
-func (sink *LocalSink) LookupByIdempotencyKey(ctx context.Context, key string) (bool, error) {
+func (sink *LocalSink) LookupDelivery(ctx context.Context, delivery Delivery) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	key := delivery.IdempotencyKey
 	if !validSHA256(key) {
 		return false, fmt.Errorf("local sink idempotency key must be SHA-256")
 	}

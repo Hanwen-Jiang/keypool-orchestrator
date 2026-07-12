@@ -154,8 +154,8 @@ build/poold \
 Sink connection settings are not daemon-wide flags. Each delivery is resolved
 from its exact immutable profile revision and selected installed sink manifest.
 The fixture profiles store the absolute local directory under
-`sinks.sink-local.directory`; Sub2API and custom profiles similarly store only
-their endpoint settings and secret references.
+`sinks.sink-local.directory`; Sub2API, Any2API, and custom profiles similarly
+store only their endpoint settings and secret references.
 
 Users who keep the controller native but run workers in containers can point
 `--github-worker` and `--compatibility-worker` at
@@ -197,6 +197,23 @@ OpenAI-compatible bearer endpoint. Both use request-scoped secret references,
 bounded HTTP, and no redirects. An undeclared family, endpoint, response shape,
 or adapter returns `unsupported_capability` instead of accepting a guessed
 value.
+
+The built-in `any2api` sink is a separate reviewed driver behind the same
+transactional outbox. Install one connector ID per panel instance and configure
+only `base_url` plus `admin_password_ref` in its profile subtree. Delivery
+mappings support fixture-verified Kiro/Grok collections and
+Cursor/ChatGPT/Blink singleton configuration. Collection writes require
+`activate: true` because the verified server always makes a newly created item
+active. Singleton writes require an explicit `merge` or `replace` policy.
+Windsurf is not advertised by this driver because the pinned upstream contract
+has no matching admin route.
+
+Any2API lookup runs before every write. Collection targets use a deterministic
+ID, while singleton lookup compares the credential-owned configuration field.
+An expired admin session may log in again once; broader retry remains an outbox
+operation and never reruns registration. Passwords and upstream material are
+resolved only for the delivery attempt, response bodies are bounded and
+strictly decoded, and redirects are disabled.
 
 Before worker execution, `poold` rebuilds remote-option questions from the
 selected installed manifests and compares the run snapshot with fresh live

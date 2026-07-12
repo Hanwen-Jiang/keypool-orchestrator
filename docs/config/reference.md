@@ -243,20 +243,24 @@ Sink manifests use one closed `implementation.driver` value:
 | --- | --- | --- |
 | `local` | `go` | Absolute `directory` |
 | `sub2api` | `http` | `base_url`, `admin_key_ref` |
+| `any2api` | `http` | `base_url`, `admin_password_ref` |
 | `custom-http` | `http` | `endpoint`, optional `auth_ref` |
 
-Multiple Sub2API or custom instances use distinct connector IDs and profile
-subtrees while retaining the same driver. Unknown drivers, unselected sinks,
-identity/version mismatches, schema violations, relative local paths, and
-malformed references fail closed. `encryption_key_ref` remains reserved;
+Multiple Sub2API, Any2API, or custom instances use distinct connector IDs and
+profile subtrees while retaining the same driver. Unknown drivers, unselected
+sinks, identity/version mismatches, schema violations, relative local paths,
+and malformed references fail closed. `encryption_key_ref` remains reserved;
 production resolution returns `unsupported_capability` until encrypted local
 storage is implemented rather than silently ignoring it.
 
 The resolver consumes connection fields only. The immutable outbox row owns
 the delivery mapping selected by the acquisition pipeline. Remote admin/auth
-references and the upstream credential are resolved separately for each HTTP
-request, with a 10-second ceiling, a 1 MiB response limit, and redirects
-disabled. Resolved values are never cached in the resolver or persisted.
+references and the upstream credential are resolved only when the adapter
+operation requires them, with a 10-second ceiling, a 1 MiB response limit, and
+redirects disabled. Resolved values are never cached in the resolver or
+persisted. An Any2API password is resolved only for login; the returned admin
+session exists only in the resolved sink for that delivery attempt and may be
+refreshed once after a 401.
 
 Resolution occurs after the delivery row is claimed. Malformed or unsupported
 configuration records a permanent `dead` delivery and transitions the job to
@@ -264,6 +268,60 @@ configuration records a permanent `dead` delivery and transitions the job to
 transport failures, cancellation, and deadline expiry use `transient_network`
 plus `retry_wait`; the daemon keeps polling and retries only the outbox
 delivery without rerunning acquisition.
+
+### Any2API delivery mapping
+
+The `sink-any2api` manifest advertises only the pinned, fixture-verified
+provider contracts:
+
+| Provider | Cardinality | Mapping and remote behavior |
+| --- | --- | --- |
+| `kiro` | `collection` | Deterministic account ID; credential becomes `accessToken`; a deterministic machine ID is supplied |
+| `grok` | `collection` | Deterministic token ID; credential becomes `cookieToken` |
+| `cursor` | `singleton` | Credential becomes `WorkosCursorSessionToken=...` in `config.cookie` |
+| `chatgpt` | `singleton` | Credential becomes `config.token` |
+| `blink` | `singleton` | Credential becomes `config.refreshToken` |
+
+Collection delivery mapping is closed and requires all four fields:
+
+```json
+{
+  "provider": "kiro",
+  "cardinality": "collection",
+  "name": "resolved-account-name",
+  "activate": true
+}
+```
+
+The verified Any2API create runtime always activates a new Kiro/Grok item and
+may deactivate the prior active item. `activate` therefore accepts only
+`true`; there is no inactive-create promise. The controller first performs a
+detail lookup at its deterministic target ID and verifies the credential
+value. A mismatched occupied ID is fatal rather than creating another random
+item.
+
+Singleton mapping is also closed:
+
+```json
+{
+  "provider": "cursor",
+  "cardinality": "singleton",
+  "singletonPolicy": "merge"
+}
+```
+
+`merge` reads the complete known configuration, changes only the credential
+field, and verifies the full returned configuration. `replace` explicitly
+clears the other known fields before writing. Every retry first compares the
+current credential field. A singleton sink cannot represent multiple accounts.
+Windsurf and arbitrary provider paths are `unsupported_capability`.
+
+Any2API accepts only the pinned 200/404 response envelopes, JSON media type,
+unique object keys, at most 32 JSON levels, and at most 1 MiB. Redirects are
+not followed. HTTP 408, 425, 429, 5xx, transport failure, cancellation, and
+deadline expiry remain retryable outbox failures. A second 401 after one
+re-login is invalid configuration for that attempt; all other unverified
+status or payload shapes fail closed.
 
 ## Mail-register profile
 
@@ -461,7 +519,8 @@ Built-in configuration fields are declared under `catalog/connectors`. They
 cover LLM protocol/base URL/model/public and secret headers, timeout/body
 limits, key reference, and custom HTTP mapping; mail address
 allocation and retrieval mapping; proxy lease/release; solver capability and
-token reference; local, Sub2API, and custom sinks; and profile trigger policy.
+token reference; local, Sub2API, Any2API, and custom sinks; and profile trigger
+policy.
 Those JSON Schemas are authoritative for required, optional, enum, range,
 secret, and live-option constraints.
 

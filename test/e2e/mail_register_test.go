@@ -293,7 +293,7 @@ type retrySink struct {
 	upsertCalls       int
 }
 
-func (sink *retrySink) LookupByIdempotencyKey(context.Context, string) (bool, error) {
+func (sink *retrySink) LookupDelivery(context.Context, sinks.Delivery) (bool, error) {
 	sink.mutex.Lock()
 	defer sink.mutex.Unlock()
 	return sink.exists, nil
