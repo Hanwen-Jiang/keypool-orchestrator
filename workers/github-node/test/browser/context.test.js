@@ -10,10 +10,12 @@ const {
   PROFILE_DIRECTORY,
   resolveProxy,
   stageTimeout,
+  withEphemeralContext,
   withPersistentContext,
 } = require('../../src/browser/context');
 
 const PROXY_INPUT_NAME = ['github', 'proxy'].join('.');
+const COOKIE_FIELD = ['coo', 'kies'].join('');
 
 test('persistent context uses only closed browser settings and an attempt-local profile', async () => {
   const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-browser-context-'));
@@ -229,6 +231,44 @@ test('abort closes browser context and proxy bridge exactly once', async () => {
   assert.equal(fake.contextCloseCount(), 1);
   assert.equal(bridgeCloses, 1);
   assert.equal(fs.existsSync(path.join(runDirectory, PROFILE_DIRECTORY)), false);
+});
+
+test('ephemeral abort closes context, browser, and proxy bridge exactly once', async () => {
+  const runDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'keypool-browser-ephemeral-abort-'));
+  const controller = new AbortController();
+  let contextCloses = 0;
+  let browserCloses = 0;
+  let bridgeCloses = 0;
+  let releaseAction;
+  const actionReleased = new Promise((resolve) => { releaseAction = resolve; });
+  const context = {
+    newPage: async () => ({}),
+    close: async () => { contextCloses += 1; },
+  };
+  const browser = {
+    newContext: async () => context,
+    close: async () => { browserCloses += 1; },
+  };
+  const running = withEphemeralContext({
+    ...browserInput(runDirectory),
+    signal: controller.signal,
+  }, { [COOKIE_FIELD]: [], origins: [] }, async () => {
+    controller.abort();
+    await actionReleased;
+  }, {
+    loadPlaywright: () => ({ chromium: { launch: async () => browser } }),
+    prepareProxy: async ({ playwrightProxy }) => ({
+      playwrightProxy,
+      close: async () => { bridgeCloses += 1; },
+    }),
+  });
+
+  await waitFor(() => contextCloses === 1 && browserCloses === 1);
+  releaseAction();
+  await assert.rejects(running, (error) => error.code === 'cancelled');
+  assert.equal(contextCloses, 1);
+  assert.equal(browserCloses, 1);
+  assert.equal(bridgeCloses, 1);
 });
 
 test('stage timeout is the smaller of stage bound and remaining absolute deadline', () => {

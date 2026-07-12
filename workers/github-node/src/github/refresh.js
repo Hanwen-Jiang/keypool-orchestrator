@@ -3,7 +3,14 @@
 const { writeStorageStateArtifact } = require('./serialize');
 const { matchingSessionLease } = require('./verify');
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
-const { adapterFailure, isAdapterError } = require('./errors');
+const { resolveIdentity } = require('./identity');
+const { retrieveOTP } = require('./otp');
+const {
+  AdapterError,
+  adapterFailure,
+  isAdapterError,
+  isCancellationError,
+} = require('./errors');
 
 async function refreshSession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -15,15 +22,34 @@ async function refreshSession(request, dependencies = {}) {
   }
   const refresh = dependencies.refreshBrowser || fixtureRefresh;
   let refreshed;
+  let identity = null;
+  if (request.config.mode === 'live') {
+    try {
+      identity = resolveIdentity(request);
+    } catch (_) {
+      return failed(request, 'invalid_config', 'GitHub session refresh identity is invalid', {
+        field: 'identityRef',
+      });
+    }
+  }
   try {
     refreshed = await refresh({
       resourceId: resourceID,
+      storageState: sessionMaterial(request),
+      identity,
+      requestOTP: (purpose = 'github-device-verification') => retrieveOTP(
+        request,
+        dependencies,
+        purpose,
+      ),
+      browser: { ...(request.config.browser || {}) },
       fixture: request.config.fixture,
       deadline: request.deadline,
       runDirectory: request.runDirectory,
       signal: dependencies.signal,
     });
   } catch (error) {
+    if (isCancellationError(error)) return cancelled(request);
     if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'transient_network', 'GitHub session refresh failed', {}, {
       recommended: true,
@@ -32,6 +58,21 @@ async function refreshSession(request, dependencies = {}) {
   }
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
   if (refreshed.outcome === 'suspended') {
+    if (request.config.mode === 'live') {
+      return adapterFailure(request, new AdapterError({
+        code: 'github_suspended',
+        category: 'fatal',
+        message: 'GitHub session is suspended',
+        details: { state: 'suspended' },
+        resourceUpdates: [{
+          resourceType: 'github-session',
+          resourceId: resourceID,
+          action: 'quarantine',
+          state: 'suspended',
+          data: { refreshedAt: timestamp(dependencies), reasonCode: 'github_suspended' },
+        }],
+      }));
+    }
     return lifecycleResult(request, dependencies, resourceID, 'quarantine', 'quarantined', 'github_suspended');
   }
   if (refreshed.outcome === 'login_required') {
@@ -55,6 +96,12 @@ async function refreshSession(request, dependencies = {}) {
     summary: 'GitHub session refreshed',
     artifactRefs: [artifactRef],
   });
+}
+
+function sessionMaterial(request) {
+  if (request.config.mode !== 'live') return '';
+  const inputName = String(request.config.sessionMaterialSecret || '');
+  return request.transientSecrets && request.transientSecrets[inputName];
 }
 
 function lifecycleResult(request, dependencies, resourceID, action, state, reasonCode) {

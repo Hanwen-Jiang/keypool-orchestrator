@@ -25,16 +25,46 @@ function normalizeStorageState(browserState = {}) {
       sameSite: ['Strict', 'Lax', 'None'].includes(entry.sameSite) ? entry.sameSite : 'Lax',
     }))
     .filter((entry) => entry.name && entry.domain);
+  if (normalizedCookies.some((entry) => !isGitHubCookieDomain(entry.domain))) {
+    throw new Error('browser state contains a foreign cookie domain');
+  }
   if (!normalizedCookies.some((entry) => (
     (entry.name === 'user_session' || entry.name === '__Host-user_session_same_site')
-      && (entry.domain === 'github.com' || entry.domain.endsWith('.github.com'))
+      && isGitHubCookieDomain(entry.domain)
   ))) {
     throw new Error('browser state has no GitHub user session entry');
   }
   return {
     [cookieField]: normalizedCookies,
-    origins: Array.isArray(browserState.origins) ? browserState.origins.map((origin) => ({ ...origin })) : [],
+    origins: normalizeOrigins(browserState.origins),
   };
+}
+
+function isGitHubCookieDomain(value) {
+  const domain = String(value || '').toLowerCase().replace(/^\./, '');
+  return domain === 'github.com' || domain.endsWith('.github.com');
+}
+
+function normalizeOrigins(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error('browser state origins are invalid');
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+      || entry.origin !== 'https://github.com'
+      || !Array.isArray(entry.localStorage)) {
+      throw new Error('browser state contains a foreign origin');
+    }
+    return {
+      origin: entry.origin,
+      localStorage: entry.localStorage.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)
+          || typeof item.name !== 'string' || typeof item.value !== 'string') {
+          throw new Error('browser state local storage is invalid');
+        }
+        return { name: item.name, value: item.value };
+      }),
+    };
+  });
 }
 
 function writeJSONArtifact(runDirectory, artifactID, value) {

@@ -1,8 +1,11 @@
 'use strict';
 
-const { AdapterError } = require('../github/errors');
 const { BROKER_TOKEN_INPUT, pollOTP } = require('../broker/client');
 const { registerWithPlaywright } = require('../github/playwright-register');
+const {
+  refreshWithPlaywright,
+  verifyWithPlaywright,
+} = require('../github/playwright-session');
 
 const LIVE_TASKS = new Set([
   'github.session.produce',
@@ -20,13 +23,44 @@ const FIXTURE_ONLY_FIELDS = new Set([
 
 const DEFAULT_LIVE_FACTORIES = Object.freeze({
   'github.session.produce': liveProduceDependencies,
-  'github.session.verify': () => ({ verifyBrowser: unavailableLiveAdapter }),
-  'github.session.refresh': () => ({ refreshBrowser: unavailableLiveAdapter }),
+  'github.session.verify': liveVerifyDependencies,
+  'github.session.refresh': liveRefreshDependencies,
 });
 
 function liveProduceDependencies({ request, readiness, registerSecret }) {
   return {
     registerBrowser: (input) => registerWithPlaywright({
+      ...input,
+      executablePath: readiness.chromiumExecutable,
+      leases: request.leases,
+      transientSecrets: request.transientSecrets,
+    }),
+    retrieveOTP: ({ identityRef, deadline, signal, purpose }) => pollOTP({
+      runDirectory: request.runDirectory,
+      capabilityToken: request.transientSecrets[BROKER_TOKEN_INPUT],
+      identityRef,
+      purpose,
+      deadline,
+      signal,
+      registerSecret,
+    }),
+  };
+}
+
+function liveVerifyDependencies({ request, readiness }) {
+  return {
+    verifyBrowser: (input) => verifyWithPlaywright({
+      ...input,
+      executablePath: readiness.chromiumExecutable,
+      leases: request.leases,
+      transientSecrets: request.transientSecrets,
+    }),
+  };
+}
+
+function liveRefreshDependencies({ request, readiness, registerSecret }) {
+  return {
+    refreshBrowser: (input) => refreshWithPlaywright({
       ...input,
       executablePath: readiness.chromiumExecutable,
       leases: request.leases,
@@ -83,14 +117,6 @@ function attemptDependencies(request, signal, options = {}) {
     throw new Error('live dependency factory returned an invalid value');
   }
   return { ...dependencies, signal };
-}
-
-async function unavailableLiveAdapter() {
-  throw new AdapterError({
-    code: 'live_adapter_unavailable',
-    category: 'unsupported_capability',
-    message: 'live adapter is unavailable',
-  });
 }
 
 module.exports = { attemptDependencies, validateRequestMode };

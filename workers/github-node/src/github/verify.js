@@ -1,7 +1,12 @@
 'use strict';
 
 const { cancelled, failed, succeeded, timestamp } = require('../task-result');
-const { adapterFailure, isAdapterError } = require('./errors');
+const {
+  AdapterError,
+  adapterFailure,
+  isAdapterError,
+  isCancellationError,
+} = require('./errors');
 
 async function verifySession(request, dependencies = {}) {
   if (dependencies.signal && dependencies.signal.aborted) return cancelled(request);
@@ -16,11 +21,15 @@ async function verifySession(request, dependencies = {}) {
   try {
     outcome = await verify({
       resourceId: resourceID,
+      storageState: sessionMaterial(request),
+      browser: { ...(request.config.browser || {}) },
       fixture: request.config.fixture,
       deadline: request.deadline,
+      runDirectory: request.runDirectory,
       signal: dependencies.signal,
     });
   } catch (error) {
+    if (isCancellationError(error)) return cancelled(request);
     if (isAdapterError(error)) return adapterFailure(request, error);
     return failed(request, 'transient_network', 'GitHub session verification failed', {}, {
       recommended: true,
@@ -34,6 +43,21 @@ async function verifySession(request, dependencies = {}) {
       field: 'fixture.outcome',
     });
   }
+  if (request.config.mode === 'live' && lifecycle.action === 'quarantine') {
+    return adapterFailure(request, new AdapterError({
+      code: 'github_suspended',
+      category: 'fatal',
+      message: 'GitHub session is suspended',
+      details: { state: 'suspended' },
+      resourceUpdates: [{
+        resourceType: 'github-session',
+        resourceId: resourceID,
+        action: 'quarantine',
+        state: 'suspended',
+        data: { verifiedAt: timestamp(dependencies), reasonCode: 'github_suspended' },
+      }],
+    }));
+  }
   return succeeded(request, {
     outputs: [{ kind: 'github-session-verification', resourceId: resourceID, state: lifecycle.state }],
     resourceUpdates: [{
@@ -46,6 +70,12 @@ async function verifySession(request, dependencies = {}) {
     summary: 'GitHub session verification completed',
     fields: { state: lifecycle.state },
   });
+}
+
+function sessionMaterial(request) {
+  if (request.config.mode !== 'live') return '';
+  const inputName = String(request.config.sessionMaterialSecret || '');
+  return request.transientSecrets && request.transientSecrets[inputName];
 }
 
 function matchingSessionLease(leases = [], resourceID) {

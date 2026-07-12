@@ -55,30 +55,7 @@ async function withPersistentContext(input, action, dependencies = {}) {
   input.signal.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const prepareProxy = dependencies.prepareProxy || defaultPrepareProxy;
-    try {
-      proxySession = await prepareProxy({
-        playwrightProxy: proxy.playwrightProxy,
-        proxyAffinityRef: proxy.proxyAffinityRef,
-        deadline: input.deadline,
-        signal: input.signal,
-      });
-    } catch (error) {
-      if (isCancellationError(error) || input.signal.aborted) throw new AdapterCancelledError();
-      if (isAdapterError(error)) throw error;
-      throw new AdapterError({
-        code: 'github_proxy_prepare',
-        category: 'transient_network',
-        message: 'GitHub proxy could not start',
-        retryable: true,
-      });
-    }
-    if (
-      !plainObject(proxySession)
-      || Boolean(proxySession.playwrightProxy) !== Boolean(proxy.playwrightProxy)
-    ) {
-      throw proxyConfigError();
-    }
+    proxySession = await prepareProxySession(proxy, input, dependencies);
     if (aborted || input.signal.aborted) throw new AdapterCancelledError();
 
     let playwright;
@@ -129,6 +106,92 @@ async function withPersistentContext(input, action, dependencies = {}) {
   }
 }
 
+async function withEphemeralContext(input, storageState, action, dependencies = {}) {
+  validateBrowserInput(input, action);
+  if (!validStorageState(storageState)) throw browserConfigError();
+  await validateRunDirectory(input.runDirectory);
+  if (input.signal.aborted) throw new AdapterCancelledError();
+  const proxy = resolveProxy(input);
+
+  let browser;
+  let context;
+  let proxySession;
+  let browserClosed = false;
+  let contextClosed = false;
+  let proxyClosed = false;
+  let cleanupChain = Promise.resolve();
+  let aborted = false;
+  const cleanup = () => {
+    cleanupChain = cleanupChain.then(async () => {
+      if (context && !contextClosed) {
+        contextClosed = true;
+        await ignoreCleanupError(() => context.close());
+      }
+      if (browser && !browserClosed) {
+        browserClosed = true;
+        await ignoreCleanupError(() => browser.close());
+      }
+      if (proxySession && !proxyClosed && typeof proxySession.close === 'function') {
+        proxyClosed = true;
+        await ignoreCleanupError(() => proxySession.close());
+      }
+    });
+    return cleanupChain;
+  };
+  const onAbort = () => {
+    aborted = true;
+    void cleanup();
+  };
+  input.signal.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    proxySession = await prepareProxySession(proxy, input, dependencies);
+    if (aborted || input.signal.aborted) throw new AdapterCancelledError();
+    try {
+      const loadPlaywright = dependencies.loadPlaywright || (() => require('playwright'));
+      const playwright = loadPlaywright();
+      if (!playwright || !playwright.chromium || typeof playwright.chromium.launch !== 'function') {
+        throw new Error('invalid Playwright runtime');
+      }
+      browser = await playwright.chromium.launch(ephemeralLaunchOptions(
+        input,
+        proxySession.playwrightProxy,
+      ));
+      if (!browser || typeof browser.newContext !== 'function' || typeof browser.close !== 'function') {
+        throw new Error('invalid browser runtime');
+      }
+      context = await browser.newContext(ephemeralContextOptions(input, storageState));
+    } catch (error) {
+      if (isCancellationError(error) || input.signal.aborted) throw new AdapterCancelledError();
+      if (isAdapterError(error)) throw error;
+      throw new AdapterError({
+        code: 'github_browser_launch',
+        category: 'transient_network',
+        message: 'GitHub browser could not start',
+        retryable: true,
+      });
+    }
+    if (!context || typeof context.newPage !== 'function' || typeof context.close !== 'function') {
+      throw browserRuntimeError();
+    }
+    if (aborted || input.signal.aborted) throw new AdapterCancelledError();
+    const page = await context.newPage();
+    if (!page) throw browserRuntimeError();
+    const result = await action({
+      browser,
+      context,
+      page,
+      proxyAffinityRef: proxy.proxyAffinityRef,
+      timeout: (limitMs) => stageTimeout(input.deadline, limitMs, dependencies.now),
+    });
+    if (aborted || input.signal.aborted) throw new AdapterCancelledError();
+    return result;
+  } finally {
+    input.signal.removeEventListener('abort', onAbort);
+    await cleanup();
+  }
+}
+
 function launchOptions(input, playwrightProxy) {
   return {
     executablePath: input.executablePath,
@@ -138,6 +201,24 @@ function launchOptions(input, playwrightProxy) {
     acceptDownloads: false,
     serviceWorkers: 'block',
     ...(playwrightProxy ? { proxy: playwrightProxy } : {}),
+  };
+}
+
+function ephemeralLaunchOptions(input, playwrightProxy) {
+  return {
+    executablePath: input.executablePath,
+    headless: input.settings.headless,
+    ...(playwrightProxy ? { proxy: playwrightProxy } : {}),
+  };
+}
+
+function ephemeralContextOptions(input, storageState) {
+  return {
+    storageState,
+    ...(input.settings.locale ? { locale: input.settings.locale } : {}),
+    ...(input.settings.timezoneId ? { timezoneId: input.settings.timezoneId } : {}),
+    acceptDownloads: false,
+    serviceWorkers: 'block',
   };
 }
 
@@ -291,6 +372,47 @@ async function createProfileDirectory(runDirectory, profileDirectory) {
   }
 }
 
+async function validateRunDirectory(runDirectory) {
+  try {
+    const realRun = await fs.realpath(runDirectory);
+    const stat = await fs.stat(realRun);
+    if (!stat.isDirectory()) throw new Error('run directory is not a directory');
+  } catch (_) {
+    throw new AdapterError({
+      code: 'github_browser_profile',
+      category: 'invalid_config',
+      message: 'GitHub browser profile directory is invalid',
+    });
+  }
+}
+
+async function prepareProxySession(proxy, input, dependencies) {
+  const prepareProxy = dependencies.prepareProxy || defaultPrepareProxy;
+  let session;
+  try {
+    session = await prepareProxy({
+      playwrightProxy: proxy.playwrightProxy,
+      proxyAffinityRef: proxy.proxyAffinityRef,
+      deadline: input.deadline,
+      signal: input.signal,
+    });
+  } catch (error) {
+    if (isCancellationError(error) || input.signal.aborted) throw new AdapterCancelledError();
+    if (isAdapterError(error)) throw error;
+    throw new AdapterError({
+      code: 'github_proxy_prepare',
+      category: 'transient_network',
+      message: 'GitHub proxy could not start',
+      retryable: true,
+    });
+  }
+  if (!plainObject(session)
+    || Boolean(session.playwrightProxy) !== Boolean(proxy.playwrightProxy)) {
+    throw proxyConfigError();
+  }
+  return session;
+}
+
 function defaultPrepareProxy({ playwrightProxy }) {
   return Promise.resolve({ playwrightProxy });
 }
@@ -331,4 +453,16 @@ function plainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-module.exports = { PROFILE_DIRECTORY, resolveProxy, stageTimeout, withPersistentContext };
+function validStorageState(value) {
+  return plainObject(value)
+    && Array.isArray(value.cookies)
+    && Array.isArray(value.origins);
+}
+
+module.exports = {
+  PROFILE_DIRECTORY,
+  resolveProxy,
+  stageTimeout,
+  withEphemeralContext,
+  withPersistentContext,
+};
