@@ -285,6 +285,8 @@
 - [x] Final working-tree, artifact, build-context, and Git-history scans pass with zero findings.
 - [x] Final publication organization is `Hanwen-Jiang`; the owner deferred license selection for the initial source push, and no `LICENSE` file was added.
 - [x] Public repository `https://github.com/Hanwen-Jiang/keypool-orchestrator` was created with default branch `main`; the initial remote head and local publication commit both resolved to `55f4471d8ded5fd950ff8f14ddbe04b5fb64a35d`, and GitHub API confirmed `PUBLIC` visibility plus a readable `go.mod`.
+- [x] Initial public Linux CI exposed two real SQLite WAL concurrency faults: stale deferred snapshots returned `SQLITE_BUSY_SNAPSHOT (517)` from concurrent job transitions, and concurrent attempt starts returned `SQLITE_BUSY (5)` while upgrading read transactions. Job transition CAS is now the first transaction statement, and every writable connection uses `_txlock=immediate` so all read/write transactions serialize before taking a read snapshot. Both concurrency tests passed 200 consecutive runs on macOS and Linux; the deterministic immediate-lock regression passed 50 local and 100 Linux runs.
+- [x] Publication candidate `df6185b7b3d6bbd69760dc3655db29fa8f4c0fca` passed GitHub Actions run `29223401136`: `quality` completed in 5m02s with verify, explicit secret scan, race, cross-language contracts, dependency audit, and history scan all green; `container-build` completed in 1m59s. The mutation-capable live job remained skipped by its default gate. Fresh local `make verify`, standalone `make test-race`, and `make release-scan` also pass with Node 105/105, Python 120/120, and both secret scans at `findings=0`.
 
 ## Current Blockers and Constraints
 
