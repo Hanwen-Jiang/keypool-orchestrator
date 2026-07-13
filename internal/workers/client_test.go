@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
 )
 
 func rawJSON(t *testing.T, value any) json.RawMessage {

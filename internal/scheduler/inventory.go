@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/resources"
 )
 
 type PersistentInventoryOptions struct {

@@ -2,19 +2,20 @@
 
 ## Publication decisions
 
-Before the first public release, the owner must select:
+The source repository and Go module are fixed at
+`github.com/Hanwen-Jiang/keypool-orchestrator`. Before the first formal release,
+the owner must still select:
 
-- the final GitHub organization and Go module path;
 - a software license and reviewed `LICENSE` file;
 - supported-version and governance policy;
 - release signing and provenance mechanism.
 
-The repository intentionally has no license today and still uses a placeholder
-Go module. `scripts/publication-gate.sh` makes the release workflow fail closed
-until `LICENSE` is non-empty and the module is exactly
-`github.com/<organization>/keypool-orchestrator` with an owner-selected
-organization. The workflow only builds a candidate artifact; it does not
-publish a GitHub release automatically.
+The owner approved an initial public source publication without a license.
+`scripts/publication-gate.sh` therefore continues to make the formal release
+workflow fail closed until `LICENSE` is non-empty; it also verifies that the
+module remains exactly `github.com/<organization>/keypool-orchestrator` with an
+owner-selected organization. The workflow only builds a candidate artifact;
+it does not publish a GitHub release automatically.
 
 ## Candidate checklist
 

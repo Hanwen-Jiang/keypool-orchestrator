@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/testserver"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/testserver"
 )
 
 func TestCustomHTTPSinkImplementsVersionedConnectorOperations(t *testing.T) {

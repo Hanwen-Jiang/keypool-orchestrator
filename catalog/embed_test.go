@@ -5,9 +5,9 @@ import (
 	"sort"
 	"testing"
 
-	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
-	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	catalogdata "github.com/Hanwen-Jiang/keypool-orchestrator/catalog"
+	keyconfig "github.com/Hanwen-Jiang/keypool-orchestrator/internal/config"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
 )
 
 func TestMailAddressConnectorManifestsAreModeSpecific(t *testing.T) {

@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/attemptbroker"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workers"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/attemptbroker"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/workers"
 )
 
 func TestConfiguredChallengeProviderRunsRemoteLifecycleThroughRealStdioWorker(t *testing.T) {

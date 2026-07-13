@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func redactCompletion(completion Completion, redactor secrets.Redactor) Completion {

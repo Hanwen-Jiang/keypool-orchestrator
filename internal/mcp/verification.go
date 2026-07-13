@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 var errVerificationFailed = errors.New("proposal verification check failed")

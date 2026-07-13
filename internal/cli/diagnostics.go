@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/diagnostics"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/diagnostics"
 	"github.com/spf13/cobra"
 )
 

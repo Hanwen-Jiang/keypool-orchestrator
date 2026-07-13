@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 func TestManagedAIAndPromptPackProduceEquivalentVerifiedFixtureProposal(t *testing.T) {

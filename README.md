@@ -364,6 +364,8 @@ resources.
 
 ## Publication status
 
-The project name, final GitHub organization/module path, and software license
-remain publication decisions. No license has been selected and no `LICENSE`
-file is included. Select and review a license before publishing a release.
+The source repository and Go module use
+`github.com/Hanwen-Jiang/keypool-orchestrator`. The owner decision approves an
+initial public source publication without selecting a software license, so no
+`LICENSE` file is included. The formal release workflow remains blocked until
+a license is selected and reviewed.

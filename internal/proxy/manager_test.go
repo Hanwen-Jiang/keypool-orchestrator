@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func TestNewManagerRejectsSymlinkSecretRootWithoutChangingTargetMode(t *testing.T) {

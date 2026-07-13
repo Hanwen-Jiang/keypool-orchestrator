@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
 )
 
 func TestDiscoveryUsesStructuredObservationsWithoutExecutingEvidenceText(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
 )
 
 const fixtureSinkManifestJSON = `{

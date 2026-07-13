@@ -6,10 +6,10 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/llm"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/llm"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/mcp"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 var offlineVerificationChecks = []registry.CheckKind{

@@ -3,7 +3,7 @@ package wizard
 import (
 	"context"
 
-	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
+	keyconfig "github.com/Hanwen-Jiang/keypool-orchestrator/internal/config"
 )
 
 type IO interface {

@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 const maxRequestDocumentBytes = 4 * 1024 * 1024

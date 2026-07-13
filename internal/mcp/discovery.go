@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
 )
 
 var errToolDependency = errors.New("MCP tool dependency is not configured")

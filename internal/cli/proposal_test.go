@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/managedai"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	catalogdata "github.com/Hanwen-Jiang/keypool-orchestrator/catalog"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/managedai"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 const (

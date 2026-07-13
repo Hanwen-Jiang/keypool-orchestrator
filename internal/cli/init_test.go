@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
 )
 
 func TestInitCreatesRestrictedStateWithoutEchoingToken(t *testing.T) {

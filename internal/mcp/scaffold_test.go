@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 func TestDeclarativeScaffoldsCreateManifestOnlyProposals(t *testing.T) {

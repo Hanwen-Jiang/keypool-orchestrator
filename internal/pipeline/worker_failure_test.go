@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/workflow"
 )
 
 func TestWorkerFailurePreservesTypedCategoryAndSafeFields(t *testing.T) {

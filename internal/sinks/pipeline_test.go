@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/credentials"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/credentials"
 )
 
 func TestBothProtocolsNormalizeAndDeliverThroughOneLocalSink(t *testing.T) {

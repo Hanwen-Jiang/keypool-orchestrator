@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	contractsfs "github.com/keypool-orchestrator/keypool-orchestrator/contracts/schemas"
+	contractsfs "github.com/Hanwen-Jiang/keypool-orchestrator/contracts/schemas"
 )
 
 const maxEvidenceBytes = 4 * 1024 * 1024

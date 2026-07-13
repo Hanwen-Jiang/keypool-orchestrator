@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
 )
 
 type EventHandler func(contracts.JobEvent)

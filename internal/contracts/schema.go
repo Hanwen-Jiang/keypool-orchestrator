@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	contractsfs "github.com/keypool-orchestrator/keypool-orchestrator/contracts/schemas"
+	contractsfs "github.com/Hanwen-Jiang/keypool-orchestrator/contracts/schemas"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 

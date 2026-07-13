@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/workflow"
 )
 
 func TestProfileOptionResolverRejectsUnsupportedSiteSource(t *testing.T) {

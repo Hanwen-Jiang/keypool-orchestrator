@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/wizard"
+	keyconfig "github.com/Hanwen-Jiang/keypool-orchestrator/internal/config"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/wizard"
 	"golang.org/x/term"
 )
 

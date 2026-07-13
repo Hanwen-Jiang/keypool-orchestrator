@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 func (server *Server) showProposalDiff(ctx context.Context, arguments json.RawMessage) (ToolOutput, error) {

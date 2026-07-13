@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/workflow"
 )
 
 func TestRunnerReturnsTypedFailuresForUnsupportedOrUncompiledExecution(t *testing.T) {

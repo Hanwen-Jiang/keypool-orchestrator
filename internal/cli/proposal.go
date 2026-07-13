@@ -5,10 +5,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/managedai"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/managedai"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/mcp"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 	"github.com/spf13/cobra"
 )
 

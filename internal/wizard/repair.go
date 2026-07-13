@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/workflow"
+	keyconfig "github.com/Hanwen-Jiang/keypool-orchestrator/internal/config"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/workflow"
 )
 
 type RepairMode string

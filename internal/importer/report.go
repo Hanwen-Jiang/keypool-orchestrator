@@ -1,6 +1,6 @@
 package importer
 
-import "github.com/keypool-orchestrator/keypool-orchestrator/internal/credentials"
+import "github.com/Hanwen-Jiang/keypool-orchestrator/internal/credentials"
 
 type Report struct {
 	InputCount               int      `json:"inputCount"`

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/mcp"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
 )
 
 func TestRunHelpAndServesMCPStdio(t *testing.T) {

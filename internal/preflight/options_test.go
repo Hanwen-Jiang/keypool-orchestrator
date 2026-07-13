@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
-	keyconfig "github.com/keypool-orchestrator/keypool-orchestrator/internal/config"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
+	catalogdata "github.com/Hanwen-Jiang/keypool-orchestrator/catalog"
+	keyconfig "github.com/Hanwen-Jiang/keypool-orchestrator/internal/config"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
 )
 
 func TestValidatorBuildsStaleCheckpointFromInstalledManifestAndRunSnapshot(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 )
 
 func TestLocalVerificationExecutorUsesNativeSchemasFixturesAndFixedCommands(t *testing.T) {

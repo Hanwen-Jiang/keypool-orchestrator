@@ -11,11 +11,11 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/mcp"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/mcp"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func main() {

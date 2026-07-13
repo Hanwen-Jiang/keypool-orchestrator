@@ -15,7 +15,9 @@ they remain in the historical document.
 evidence at the appropriate boundary. `Accepted boundary` means the objective
 explicitly permits the narrower fixture/declarative behavior and the product
 fails closed outside it. `Owner decision` means no technical implementation
-choice may be made without the repository owner's answer.
+choice may be made without the repository owner's answer. `Owner deferred`
+means the owner explicitly chose to omit the item from the initial source
+publication while keeping the formal release boundary closed.
 
 ## User-Reachable Runtime Evidence
 
@@ -55,17 +57,13 @@ choice may be made without the repository owner's answer.
 | MCP discovery/scaffold/verification/registry/operations | All 18 required namespaced tools publish closed schemas. Declarative-first drafting, minimal missing-method scaffolding, fixed verification, explicit live-probe approval, approved install, immutable pointer history, and rollback are implemented. Unverified proposals cannot install. | Closed |
 | Distribution, docs, and CI | Docker/Compose, native binaries, separate worker containers, CLI-first README, config/architecture/authoring/AI/migration/operations/troubleshooting/backup/security/contribution/release docs, inert `.env.example`, and explicit live-test CI gating are present. CI builds all three image artifacts. The release workflow calls one tested gate that rejects a missing/empty `LICENSE`, the placeholder module, and any path outside `github.com/<organization>/keypool-orchestrator`. | Closed |
 | Offline and secret-safe defaults | Default tests use fixtures, injected services, or loopback only. Live registration, solver mutation, and remote sink writes require separate explicit process/test gates and resources. Working tree, untracked artifacts, build context, and reachable Git history are scanned without printing matches. | Closed |
-| Software license | The goal forbids choosing a license without owner confirmation; no `LICENSE` file exists, and the tested publication gate rejects that state. | Owner decision |
-| Final GitHub module path | The current module is the documented placeholder `github.com/keypool-orchestrator/keypool-orchestrator`. The tested publication gate rejects it until the owner supplies the final `github.com/<organization>/keypool-orchestrator` choice. | Owner decision |
+| Software license | The owner approved an initial public source publication without a license. No `LICENSE` file exists, and the tested publication gate continues to reject formal release candidates until one is selected. | Owner deferred |
+| Final GitHub module path | The module is `github.com/Hanwen-Jiang/keypool-orchestrator`, matching the authenticated personal GitHub publication target and the tested required path shape. | Closed |
 
-## Remaining Publication Inputs
+## Remaining Formal Release Input
 
-Local implementation and runtime acceptance are closed. First publication is
-intentionally blocked on exactly two owner choices:
-
-1. software license;
-2. final GitHub organization/module path.
-
-After those values are supplied, apply them mechanically, rerun
-`make verify`, `make test-race`, `make dependency-audit`,
-`make container-build`, and `make release-scan`, then perform the first push.
+Local implementation and runtime acceptance are closed, and the owner has
+authorized a simple public source push to the selected personal repository.
+Formal release candidates remain intentionally blocked until a software
+license is selected and the other governance choices in `docs/release.md` are
+finalized.

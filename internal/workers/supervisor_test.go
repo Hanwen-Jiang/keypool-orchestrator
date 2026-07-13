@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func TestSupervisorRestartsOnlyBeforeExecuteAcceptance(t *testing.T) {

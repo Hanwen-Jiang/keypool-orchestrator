@@ -3,7 +3,7 @@ package registry
 import (
 	"errors"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
 )
 
 type SubjectKind string

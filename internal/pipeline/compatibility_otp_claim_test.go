@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/attemptbroker"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/attemptbroker"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/resources"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func TestConcurrentCompatibilityClaimLosesBeforeOTPResolution(t *testing.T) {

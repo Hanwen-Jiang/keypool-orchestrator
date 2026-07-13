@@ -1,6 +1,6 @@
 package proxy
 
-import "github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+import "github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 
 func secretsParseReference(value string) (secrets.Reference, error) {
 	reference, err := secrets.ParseReference(value)

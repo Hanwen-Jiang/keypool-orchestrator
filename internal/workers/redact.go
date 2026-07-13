@@ -1,7 +1,7 @@
 package workers
 
 import (
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 const RedactedMarker = secrets.RedactedMarker

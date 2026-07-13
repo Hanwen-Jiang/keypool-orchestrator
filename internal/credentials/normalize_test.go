@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
 )
 
 var normalizationTime = time.Date(2026, 7, 11, 18, 0, 0, 0, time.UTC)

@@ -203,7 +203,7 @@
 - [x] The idempotent Any2API/2API sink family is production-wired behind the normal outbox with closed mappings, typed retry, request-scoped secrets, and independent panel instances.
 - [x] The independent live site OAuth adapter leases an existing same-revision GitHub session, preserves exact proxy affinity, validates the controller-owned callback declaration, and atomically normalizes/routes all selected groups without production or fixture fallback.
 - [x] Docker Compose build/up/smoke is closed on the dedicated `keypool-docker` Lima VM with a clean-volume healthy startup, all three fixture profiles, two normalized/delivered credentials, owner-only local output, and zero active leases.
-- [ ] The software license and final GitHub organization/module path remain explicit owner publication decisions.
+- [x] The owner selected `github.com/Hanwen-Jiang/keypool-orchestrator` for the initial public source repository and explicitly deferred a software license; formal release candidates remain blocked without `LICENSE`.
 
 ## Phase Gates
 
@@ -281,16 +281,16 @@
 - [x] Local distribution contracts prove non-root/read-only container definitions, worker health entrypoints, writable data/run boundaries, API readiness, bounded graceful shutdown, and native worker-container wrappers.
 - [x] A new user can initialize three runnable fixture profiles without source edits; both protocols complete through the same local outbox in the native integration gate.
 - [x] CI covers format, lint, unit/race, contracts, schemas, secret scan, dependency audit, container images, and explicit live-test gating.
-- [x] The release candidate workflow fails closed through one behavior-tested gate until an owner-selected non-empty `LICENSE` and exact non-placeholder `github.com/<organization>/keypool-orchestrator` module are both present.
+- [x] The release candidate workflow uses one behavior-tested gate: the selected module now satisfies the exact non-placeholder `github.com/<organization>/keypool-orchestrator` boundary, while the deferred `LICENSE` continues to block formal releases.
 - [x] Final working-tree, artifact, build-context, and Git-history scans pass with zero findings.
-- [x] License and final publication organization remain explicit owner decisions; no `LICENSE` file was added.
+- [x] Final publication organization is `Hanwen-Jiang`; the owner deferred license selection for the initial source push, and no `LICENSE` file was added.
 
 ## Current Blockers and Constraints
 
 - The Docker runtime gate is closed on the dedicated `keypool-docker` Lima VM; the source repository remains mounted read-only and the user's unrelated `netlab` VM was not modified.
 - The repository's isolated `.venv` has the declared compatibility dependencies, including `curl_cffi 0.15.0`; the read-only source trees remain unmodified and are never used as runtime environments.
-- Project GitHub organization/module publication path and software license are not yet user-approved. Local implementation can proceed without either publication decision.
+- The owner authorized a public source push to `Hanwen-Jiang/keypool-orchestrator` without a license. Formal release candidates remain blocked until a license and the remaining release-governance policies are selected.
 
 ## Exact Next Task
 
-Obtain the owner-selected software license and final GitHub organization/module publication path. Apply those publication decisions, rerun the release gate, and only then prepare the first GitHub publication; no local implementation or runtime gap remains ahead of those decisions.
+Verify the selected module rewrite, rerun the complete publication gate, and create the public `Hanwen-Jiang/keypool-orchestrator` repository. Formal release work remains deferred until the owner selects a license and the remaining governance policies.

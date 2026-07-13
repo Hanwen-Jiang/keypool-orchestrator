@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
 )
 
 func TestLeaseUsableReturnsOneActiveResourcePerAttemptIdempotently(t *testing.T) {

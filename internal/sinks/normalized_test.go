@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/credentials"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/credentials"
 )
 
 func TestCredentialRecordFromNormalizedPreservesTypedContract(t *testing.T) {

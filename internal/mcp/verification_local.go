@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/promptpack"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/registry"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/promptpack"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/registry"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -332,12 +332,12 @@ func (executor *LocalVerificationExecutor) runAdapterTests(
 	}
 	if language == "go" {
 		files["go.mod"] = strings.Join([]string{
-			"module github.com/keypool-orchestrator/keypool-orchestrator/proposalverify",
+			"module github.com/Hanwen-Jiang/keypool-orchestrator/proposalverify",
 			"",
 			"go 1.26.0",
 			"",
-			"require github.com/keypool-orchestrator/keypool-orchestrator v0.0.0",
-			"replace github.com/keypool-orchestrator/keypool-orchestrator => " + strconv.Quote(executor.root),
+			"require github.com/Hanwen-Jiang/keypool-orchestrator v0.0.0",
+			"replace github.com/Hanwen-Jiang/keypool-orchestrator => " + strconv.Quote(executor.root),
 			"",
 		}, "\n")
 	}

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
 )
 
 func TestDynamicTriggerDeduplicatesThroughSharedJobCreation(t *testing.T) {

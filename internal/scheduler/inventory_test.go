@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/contracts"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/jobs"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/resources"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/contracts"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/jobs"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/resources"
 )
 
 func TestPersistentInventorySeparatesDeliveredSinkStockFromGitHubSessions(t *testing.T) {

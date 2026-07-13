@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	catalogdata "github.com/keypool-orchestrator/keypool-orchestrator/catalog"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/database"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/llm"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/profiles"
-	"github.com/keypool-orchestrator/keypool-orchestrator/internal/secrets"
+	catalogdata "github.com/Hanwen-Jiang/keypool-orchestrator/catalog"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/database"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/llm"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/profiles"
+	"github.com/Hanwen-Jiang/keypool-orchestrator/internal/secrets"
 )
 
 func TestProfileClientResolverUsesExactRevisionAndDefersSecrets(t *testing.T) {
