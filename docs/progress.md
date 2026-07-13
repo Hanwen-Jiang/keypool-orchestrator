@@ -1,7 +1,7 @@
 # Execution Ledger
 
 **Objective:** implement the approved Go Keypool Orchestrator design from the read-only Node and Python source evidence.
-**Current phase:** distribution runtime and publication gates.
+**Current phase:** public source published; formal release deferred.
 **Last updated:** 2026-07-13.
 
 ## Decisions
@@ -284,6 +284,7 @@
 - [x] The release candidate workflow uses one behavior-tested gate: the selected module now satisfies the exact non-placeholder `github.com/<organization>/keypool-orchestrator` boundary, while the deferred `LICENSE` continues to block formal releases.
 - [x] Final working-tree, artifact, build-context, and Git-history scans pass with zero findings.
 - [x] Final publication organization is `Hanwen-Jiang`; the owner deferred license selection for the initial source push, and no `LICENSE` file was added.
+- [x] Public repository `https://github.com/Hanwen-Jiang/keypool-orchestrator` was created with default branch `main`; the initial remote head and local publication commit both resolved to `55f4471d8ded5fd950ff8f14ddbe04b5fb64a35d`, and GitHub API confirmed `PUBLIC` visibility plus a readable `go.mod`.
 
 ## Current Blockers and Constraints
 
@@ -293,4 +294,4 @@
 
 ## Exact Next Task
 
-Verify the selected module rewrite, rerun the complete publication gate, and create the public `Hanwen-Jiang/keypool-orchestrator` repository. Formal release work remains deferred until the owner selects a license and the remaining governance policies.
+Formal release work remains deferred until the owner selects a license and the remaining governance policies. The public source repository requires no additional implementation or publication action.
