@@ -406,12 +406,44 @@ func (service *Service) transition(
 		Message:     input.Message,
 		PayloadJSON: payloadJSON,
 	}
+	var terminalAt any
+	if input.Target.Terminal() {
+		terminalAt = now
+	}
 	err = database.WithTx(ctx, service.repository.database, func(transaction database.Tx) error {
-		var current string
-		if err := transaction.QueryRowContext(ctx, "SELECT state FROM jobs WHERE id = ?", input.JobID).Scan(&current); err != nil {
-			return fmt.Errorf("load transition job: %w", err)
+		// Make the CAS the first statement so concurrent deferred transactions
+		// serialize as writers before any read snapshot can become stale.
+		var result sql.Result
+		var err error
+		if checkpointJSON == nil {
+			result, err = transaction.ExecContext(ctx, `
+				UPDATE jobs
+				SET state = ?, updated_at = ?, terminal_at = ?
+				WHERE id = ? AND state = ?`,
+				input.Target, now, terminalAt, input.JobID, input.Expected,
+			)
+		} else {
+			result, err = transaction.ExecContext(ctx, `
+				UPDATE jobs
+				SET state = ?, checkpoint_json = ?, updated_at = ?, terminal_at = ?
+				WHERE id = ? AND state = ?`,
+				input.Target, *checkpointJSON, now, terminalAt, input.JobID, input.Expected,
+			)
 		}
-		if workflow.State(current) != input.Expected {
+		if err != nil {
+			return fmt.Errorf("compare-and-swap job transition: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count transitioned jobs: %w", err)
+		}
+		if affected != 1 {
+			var current string
+			if err := transaction.QueryRowContext(ctx,
+				"SELECT state FROM jobs WHERE id = ?", input.JobID,
+			).Scan(&current); err != nil {
+				return fmt.Errorf("load transition job: %w", err)
+			}
 			return fmt.Errorf("%w: expected %s, found %s", ErrStateConflict, input.Expected, current)
 		}
 		var attemptCount int
@@ -449,37 +481,6 @@ func (service *Service) transition(
 			input.AttemptID,
 		).Scan(&event.Sequence); err != nil {
 			return fmt.Errorf("derive transition event sequence: %w", err)
-		}
-		var terminalAt any
-		if input.Target.Terminal() {
-			terminalAt = now
-		}
-		var result sql.Result
-		var err error
-		if checkpointJSON == nil {
-			result, err = transaction.ExecContext(ctx, `
-				UPDATE jobs
-				SET state = ?, updated_at = ?, terminal_at = ?
-				WHERE id = ? AND state = ?`,
-				input.Target, now, terminalAt, input.JobID, input.Expected,
-			)
-		} else {
-			result, err = transaction.ExecContext(ctx, `
-				UPDATE jobs
-				SET state = ?, checkpoint_json = ?, updated_at = ?, terminal_at = ?
-				WHERE id = ? AND state = ?`,
-				input.Target, *checkpointJSON, now, terminalAt, input.JobID, input.Expected,
-			)
-		}
-		if err != nil {
-			return fmt.Errorf("compare-and-swap job transition: %w", err)
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("count transitioned jobs: %w", err)
-		}
-		if affected != 1 {
-			return fmt.Errorf("%w for job %q", ErrStateConflict, input.JobID)
 		}
 		var category any
 		if input.Category != "" {
