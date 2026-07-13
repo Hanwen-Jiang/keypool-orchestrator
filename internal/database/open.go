@@ -40,6 +40,7 @@ func Open(ctx context.Context, databasePath string, options Options) (*sql.DB, e
 	}
 
 	query := url.Values{}
+	query.Add("_txlock", "immediate")
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyTimeout.Milliseconds(), 10)+")")
 	query.Add("_pragma", "journal_mode(WAL)")
