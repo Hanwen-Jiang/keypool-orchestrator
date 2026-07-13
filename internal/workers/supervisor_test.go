@@ -238,7 +238,9 @@ func TestSupervisorDeadlineCancelsWorker(t *testing.T) {
 	}}
 	supervisor := NewSupervisor(SupervisorOptions{Factory: factory, InitializationTimeout: time.Second})
 	request := supervisorFixtureRequest(t)
-	request.Deadline = time.Now().Add(30 * time.Millisecond).UTC()
+	// Leave enough time for initialization under the race detector; the worker
+	// then waits for this request deadline to exercise accepted cancellation.
+	request.Deadline = time.Now().Add(250 * time.Millisecond).UTC()
 	result, err := supervisor.Dispatch(context.Background(), DispatchInput{
 		Mode:    "fixture",
 		Process: ProcessSpec{Command: "fixture-worker"},
